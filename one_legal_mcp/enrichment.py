@@ -453,6 +453,10 @@ def _trim_at_word_boundary(text: str, max_len: int) -> str:
     """Truncate cleanly at a word boundary without slicing words or leaving dangling parentheses."""
     s = _clean_ws(text)
     if len(s) <= max_len:
+        if s.count("(") > s.count(")"):
+            cleaned = s.rsplit("(", 1)[0].rstrip(" ,;:-")
+            if cleaned:
+                return cleaned
         return s.rstrip(" ,;:-(")
     cut = s[: max_len - 1]
     if s[max_len - 1] != " " and " " in cut:
@@ -461,6 +465,42 @@ def _trim_at_word_boundary(text: str, max_len: int) -> str:
     if cut.count("(") > cut.count(")"):
         cut = cut.rsplit("(", 1)[0].rstrip(" ,;:-")
     return (cut or s[: max_len - 1].rstrip()) + "…"
+
+
+def _expand_truncated_checkbox_label(raw_lbl: str, page_text_ws: str) -> str:
+    """Repair legacy converter checkbox labels that were hard-sliced mid-word (e.g. 44–50 chars)."""
+    lbl = _clean_ws(raw_lbl)
+    if not lbl:
+        return ""
+    if page_text_ws and len(lbl) >= 24:
+        # Exact prefix match inside flattened page text
+        m = re.search(re.escape(lbl) + r"([^\[\]]{0,90})", page_text_ws, re.I)
+        if m:
+            tail = m.group(1)
+            # Stop before next numbered clause or sentence terminator where helpful
+            tail_cut = re.split(r"(?:\.\s+(?=[A-Z0-9(])|\s{2,})", tail, maxsplit=1)[0]
+            expanded = _clean_ws(lbl + tail_cut)
+            if expanded:
+                return expanded
+        # Fallback: complete just the final chopped word using the last 3 words as anchor
+        toks = lbl.split(" ")
+        if len(toks) >= 3 and re.search(r"[A-Za-z]$", lbl):
+            anchor = " ".join(toks[-3:])
+            mw = re.search(re.escape(anchor) + r"([A-Za-z/-]{1,24})", page_text_ws, re.I)
+            if mw:
+                return lbl + mw.group(1)
+    # If still an unmatched legacy mid-word slice (converter capped at ~42-52 chars), drop trailing stub
+    stripped_paren = False
+    if lbl.count("(") > lbl.count(")"):
+        no_open = lbl.rsplit("(", 1)[0].rstrip(" ,;:-")
+        if len(no_open) >= 6:
+            lbl = no_open
+            stripped_paren = True
+    if not stripped_paren and len(raw_lbl.strip()) >= 42 and re.search(r"[A-Za-z]$", lbl) and " " in lbl:
+        last_tok = lbl.rsplit(" ", 1)[1]
+        if page_text_ws and not re.search(r"\b" + re.escape(last_tok) + r"\b", page_text_ws, re.I):
+            lbl = lbl.rsplit(" ", 1)[0].rstrip(" ,;:-(") + "…"
+    return lbl
 
 
 def build_extractive_doc_summary(
@@ -514,15 +554,16 @@ def build_extractive_doc_summary(
         else:
             parts.append(f"Form {primary_code}")
 
-    # Clean checked box labels for Judicial Council forms (word-boundary trimmed, never mid-word!)
+    # Clean checked box labels for Judicial Council forms (expand legacy mid-word slices + word-boundary trim!)
+    page_text_ws = _clean_ws(first_pages_text or "")
     useful_checks: list[str] = []
     for raw_lbl in checked_labels or []:
-        lbl = _clean_ws(raw_lbl)
+        lbl = _expand_truncated_checkbox_label(raw_lbl, page_text_ws)
         if len(lbl) < 5 or re.fullmatch(r"[\d().a-zA-Z]{1,4}", lbl):
             continue
         if lbl.lower() in ("yes", "no", "other", "petitioner", "respondent"):
             continue
-        short = _trim_at_word_boundary(lbl, 60)
+        short = _trim_at_word_boundary(lbl, 64)
         if short and short not in useful_checks:
             useful_checks.append(short)
         if len(useful_checks) >= 3:

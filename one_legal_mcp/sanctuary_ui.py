@@ -146,7 +146,7 @@ def render_sanctuary_html(
       overflow: hidden;
     }
     .studio-shell[data-view-mode="immersive"] {
-      grid-template-columns: 0px 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .studio-shell[data-view-mode="immersive"] .icon-dock {
       display: none;
@@ -463,16 +463,16 @@ def render_sanctuary_html(
       height: 100%; width: 100%; min-height: 0; overflow: hidden;
     }
     .tri-pane[data-left-collapsed="true"] {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 6px var(--right-pane-w);
+      grid-template-columns: minmax(0, 1fr) 6px var(--right-pane-w);
     }
     .tri-pane[data-left-collapsed="true"] .left-rail,
     .tri-pane[data-left-collapsed="true"] #resizerLeft { display: none; }
 
     .tri-pane[data-right-collapsed="true"] {
-      grid-template-columns: var(--left-pane-w) 6px minmax(0, 1fr) 0px var(--strip-w);
+      grid-template-columns: var(--left-pane-w) 6px minmax(0, 1fr) var(--strip-w);
     }
     .tri-pane[data-left-collapsed="true"][data-right-collapsed="true"] {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 0px var(--strip-w);
+      grid-template-columns: minmax(0, 1fr) var(--strip-w);
     }
     .tri-pane[data-right-collapsed="true"] #resizerRight,
     .tri-pane[data-right-collapsed="true"] .right-rail-full { display: none; }
@@ -481,7 +481,7 @@ def render_sanctuary_html(
     /* Full 100% Theater / Immersive collapse (hides even the 40px strip!) */
     .studio-shell[data-view-mode="theater"] .tri-pane,
     .studio-shell[data-view-mode="immersive"] .tri-pane {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 0px 0px !important;
+      grid-template-columns: minmax(0, 1fr) !important;
     }
     .studio-shell[data-view-mode="theater"] .tri-pane .left-rail,
     .studio-shell[data-view-mode="theater"] .tri-pane .right-rail,
@@ -494,7 +494,7 @@ def render_sanctuary_html(
 
     /* Full-width All-Envelopes Table Mode */
     .tri-pane[data-docket-mode="table"] {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 0px 0px !important;
+      grid-template-columns: minmax(0, 1fr) !important;
     }
     .tri-pane[data-docket-mode="table"] .left-rail,
     .tri-pane[data-docket-mode="table"] .right-rail,
@@ -622,7 +622,8 @@ def render_sanctuary_html(
       padding: 0.28rem 0.42rem 0.46rem 0.5rem;
       border-top: 1px solid rgba(56,189,248,.14);
       background: rgba(5, 11, 20, 0.55);
-      display: grid; gap: 0.18rem;
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.18rem;
+      min-width: 0;
     }
     .tree-grp-lbl {
       font-size: 0.58rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
@@ -687,11 +688,15 @@ def render_sanctuary_html(
       display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; flex-wrap: wrap;
       flex-shrink: 0;
     }
-    .mode-tabs { display: flex; align-items: center; gap: 0.18rem; flex-wrap: wrap; }
+    .mode-tabs {
+      display: flex; align-items: center; gap: 0.12rem; flex-wrap: nowrap;
+      overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%;
+    }
+    .mode-tabs::-webkit-scrollbar { display: none; }
     .mode-tab {
       border: 1px solid transparent; background: transparent; color: var(--muted);
-      padding: 0.24rem 0.58rem; border-radius: 6px;
-      font-size: 0.72rem; font-weight: 650; cursor: pointer; white-space: nowrap;
+      padding: 0.22rem 0.44rem; border-radius: 6px;
+      font-size: 0.7rem; font-weight: 650; cursor: pointer; white-space: nowrap; flex-shrink: 0;
       transition: all .12s;
     }
     .mode-tab:hover { color: var(--text); background: rgba(56,189,248,.1); }
@@ -786,10 +791,14 @@ def render_sanctuary_html(
       font-size: 0.69rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
       color: var(--gold-soft); background: rgba(6,12,22,.5);
     }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-    th, td { text-align: left; padding: 0.52rem 0.68rem; border-bottom: 1px solid rgba(255,255,255,.06); vertical-align: middle; }
-    th { color: var(--muted); font-size: 0.66rem; font-weight: 750; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; background: rgba(6,12,22,.35); }
+    .table-wrap { overflow-x: auto; max-width: 100%; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+    th, td { text-align: left; padding: 0.46rem 0.52rem; border-bottom: 1px solid rgba(255,255,255,.06); vertical-align: middle; }
+    table.manifest-table { table-layout: fixed; width: 100%; }
+    table.manifest-table th, table.manifest-table td { padding: 0.42rem 0.42rem; overflow-wrap: anywhere; }
+    table.manifest-table td.m-actions-cell { white-space: nowrap; overflow-wrap: normal; text-align: right; }
+    table.manifest-table td.m-actions-cell .btn-xs { padding: 0.14rem 0.32rem; font-size: 0.66rem; }
+    th { color: var(--muted); font-size: 0.65rem; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; background: rgba(6,12,22,.35); }
     tbody tr.m-row { transition: background .12s; cursor: pointer; }
     tbody tr.m-row:hover td { background: rgba(56,189,248,.06); }
     tbody tr.m-row.row-rej td { background: rgba(248,113,113,.07); }
@@ -817,9 +826,9 @@ def render_sanctuary_html(
       min-width: 0; min-height: 0; overflow: hidden;
     }
     .pdf-canvas-scroll {
-      flex: 1; min-height: 0; overflow: auto;
-      padding: 0.85rem;
-      display: flex; flex-direction: column; align-items: center; gap: 0.55rem;
+      flex: 1 1 0; min-height: 0; overflow: auto;
+      padding: 0.55rem 0.7rem;
+      display: flex; flex-direction: column; align-items: center; gap: 0.45rem;
     }
     .pdf-page-frame {
       background: #fff;
@@ -829,7 +838,7 @@ def render_sanctuary_html(
       display: block;
       transition: width .15s ease, filter .15s ease;
     }
-    .pdf-page-frame.zoom-fit { width: auto; max-width: 100%; max-height: calc(100dvh - 230px); object-fit: contain; }
+    .pdf-page-frame.zoom-fit { width: auto; height: auto; max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; margin: auto; }
     .pdf-page-frame.zoom-100 { width: min(860px, 98%); max-height: none; }
     .pdf-page-frame.zoom-135 { width: 1160px; max-width: none; max-height: none; }
     .pdf-page-frame.inverted { filter: invert(0.92) hue-rotate(180deg); }
@@ -971,22 +980,22 @@ def render_sanctuary_html(
       height: 100%; width: 100%; min-height: 0; overflow: hidden;
     }
     .ai-pane[data-left-collapsed="true"] {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 6px var(--ai-right-w);
+      grid-template-columns: minmax(0, 1fr) 6px var(--ai-right-w);
     }
     .ai-pane[data-left-collapsed="true"] .ai-left,
     .ai-pane[data-left-collapsed="true"] #aiResizerLeft { display: none; }
     .ai-pane[data-right-collapsed="true"] {
-      grid-template-columns: var(--ai-left-w) 6px minmax(0, 1fr) 0px var(--strip-w);
+      grid-template-columns: var(--ai-left-w) 6px minmax(0, 1fr) var(--strip-w);
     }
     .ai-pane[data-left-collapsed="true"][data-right-collapsed="true"] {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 0px var(--strip-w);
+      grid-template-columns: minmax(0, 1fr) var(--strip-w);
     }
     .ai-pane[data-right-collapsed="true"] #aiResizerRight,
     .ai-pane[data-right-collapsed="true"] .ai-right-full { display: none; }
     .ai-pane[data-right-collapsed="true"] .ai-right-strip { display: flex; }
     .studio-shell[data-view-mode="theater"] .ai-pane,
     .studio-shell[data-view-mode="immersive"] .ai-pane {
-      grid-template-columns: 0px 0px minmax(0, 1fr) 0px 0px !important;
+      grid-template-columns: minmax(0, 1fr) !important;
     }
     .studio-shell[data-view-mode="theater"] .ai-pane .ai-left,
     .studio-shell[data-view-mode="theater"] .ai-pane .ai-right,
@@ -1115,6 +1124,7 @@ def render_sanctuary_html(
     .hosting-box {
       background: rgba(6, 13, 24, 0.8); border: 1px solid var(--border);
       border-radius: 9px; padding: 0.62rem 0.76rem; font-size: 0.76rem;
+      min-width: 0; overflow: hidden;
     }
     .hosting-box strong { display: block; color: var(--cyan); font-size: 0.67rem; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 0.25rem; }
 
@@ -1878,7 +1888,7 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
         </div>
         <div class="hosting-box">
           <strong>Multi-Device Connect</strong>
-          <pre id="hostingConnectCmd" style="margin:0;padding:.4rem .55rem;font-size:.7rem;"></pre>
+          <pre id="hostingConnectCmd" style="margin:0;padding:.4rem .55rem;font-size:.7rem;max-width:100%;overflow-x:auto;white-space:pre-wrap;word-break:break-all;"></pre>
         </div>
       </div>
       <div style="margin-top:.75rem;display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;padding-top:.65rem;border-top:1px solid var(--border-soft);font-size:.75rem;">
@@ -2959,7 +2969,7 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
           <td>${stPill}</td>
           <td class="mono" style="white-space:nowrap;font-size:.71rem;color:var(--muted);">${esc(pgTxt)}${esc(bxTxt)}</td>
           <td>${noteCol}</td>
-          <td style="white-space:nowrap;" onclick="event.stopPropagation()">
+          <td class="m-actions-cell" onclick="event.stopPropagation()">
             <button type="button" class="btn btn-gold-ghost btn-xs" onclick="openDocument('${esc(oid)}','${esc(did)}','pdf')">PDF</button>
             <button type="button" class="btn btn-ghost btn-xs" onclick="openDocument('${esc(oid)}','${esc(did)}','split')">Split</button>
             <button type="button" class="btn btn-ghost btn-xs" onclick="openDocument('${esc(oid)}','${esc(did)}','md')">MD</button>
@@ -3021,15 +3031,23 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
             <span class="dim" style="font-weight:550;text-transform:none;letter-spacing:0;">Click any row to open PDF first</span>
           </div>
           <div class="table-wrap">
-            <table>
+            <table class="manifest-table">
+              <colgroup>
+                <col style="width:34%;" />
+                <col style="width:9%;" />
+                <col style="width:12%;" />
+                <col style="width:10%;" />
+                <col style="width:19%;" />
+                <col style="width:16%;" />
+              </colgroup>
               <thead>
                 <tr>
                   <th>Document Submitted / Returned</th>
                   <th>Form</th>
                   <th>Status</th>
-                  <th>Pages &amp; Boxes</th>
-                  <th>Court Return / Clerk Note</th>
-                  <th>Inspect</th>
+                  <th>Pages</th>
+                  <th>Court Return / Note</th>
+                  <th style="text-align:right;">Inspect</th>
                 </tr>
               </thead>
               <tbody>${rowsHtml || '<tr><td colspan="6" class="muted" style="text-align:center;padding:1.2rem;">No documents synced for this envelope yet.</td></tr>'}</tbody>
@@ -3653,18 +3671,23 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
             let evObj = null;
             try { evObj = JSON.parse(t); } catch (_) { continue; }
             if (evObj.type === 'expansion') {
-              const base = evObj.base_terms || [];
-              const syn = evObj.expanded_terms || [];
+              const exp = evObj.expansion || evObj;
+              const base = exp.base_terms || [];
+              const syn = exp.expanded_terms || [];
               STATE.aiQueryTerms = Array.from(new Set([...base, ...syn].map((x) => String(x).toLowerCase()).filter((w) => w.length >= 3)));
               const ec = document.getElementById('decExpansion');
               ec.innerHTML = base.map((w) => `<span class="exp-chip base">${esc(w)}</span>`).join('')
                 + syn.map((w) => `<span class="exp-chip syn">+${esc(w)}</span>`).join('');
               document.getElementById('decExpansionCard').classList.toggle('hidden', !(base.length || syn.length));
             } else if (evObj.type === 'candidates') {
-              totalCand = Math.max(1, Number(evObj.candidate_count || 0));
-              setPipeState(1, 'done', `${evObj.candidate_count || 0} candidate pp / ${evObj.total_indexed_pages || '?'}`);
-              setPipeState(2, evObj.backend === 'fts_only' ? 'done' : 'active',
-                evObj.backend === 'fts_only' ? 'FTS5 BM25 (no local model active)' : `Scoring via ${evObj.model || evObj.backend}…`);
+              const candN = Number(evObj.total_candidates ?? evObj.candidate_count ?? 0);
+              const idxN = Number(evObj.indexed_pages_total ?? evObj.total_indexed_pages ?? 0);
+              const bk = evObj.backend_used || evObj.backend || 'fts_only';
+              const mdl = evObj.model_used || evObj.model || '';
+              totalCand = Math.max(1, candN);
+              setPipeState(1, 'done', `${candN.toLocaleString()} candidate pp / ${idxN ? idxN.toLocaleString() : '?'}`);
+              setPipeState(2, bk === 'fts_only' ? 'done' : 'active',
+                bk === 'fts_only' ? 'FTS5 BM25 (no local model active)' : `Scoring via ${mdl || bk}…`);
               document.getElementById('decProgFill').style.width = '30%';
             } else if (evObj.type === 'hit' && evObj.hit) {
               STATE.aiHits.push(evObj.hit);
@@ -3688,14 +3711,18 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
                 <div style="font-size:.79rem;line-height:1.5;white-space:pre-wrap;color:var(--text);">${esc(evObj.summary || evObj.text || '')}</div>
               </div>`;
             } else if (evObj.type === 'done') {
-              setPipeState(2, 'done', evObj.backend === 'fts_only' ? 'FTS5 BM25 mode' : `${STATE.aiHits.length} scored · ${evObj.model || evObj.backend}`);
+              const resObj = evObj.result || evObj;
+              const bk = resObj.backend_used || evObj.backend || 'fts_only';
+              const mdl = resObj.model_used || evObj.model || '';
+              const elapsed = resObj.elapsed_seconds ?? evObj.elapsed_seconds;
+              setPipeState(2, 'done', bk === 'fts_only' ? `${STATE.aiHits.length} ranked · FTS5 BM25` : `${STATE.aiHits.length} scored · ${mdl || bk}`);
               if (!document.getElementById('decSynthesis').innerHTML) {
-                setPipeState(3, 'done', evObj.backend === 'fts_only' ? 'Start a local LLM for synthesis' : 'Complete');
+                setPipeState(3, 'done', bk === 'fts_only' ? 'Start a local LLM for synthesis' : 'Complete');
               }
               document.getElementById('decProgFill').style.width = '100%';
-              const sec = evObj.elapsed_seconds != null ? Number(evObj.elapsed_seconds).toFixed(1) + 's' : '';
+              const sec = elapsed != null ? Number(elapsed).toFixed(1) + 's' : '';
               document.getElementById('decMeta').textContent =
-                `Done${sec ? ' in ' + sec : ''} · ${evObj.backend || 'auto'} · ${STATE.aiHits.length} raw hits`;
+                `Done${sec ? ' in ' + sec : ''} · ${mdl || bk} · ${STATE.aiHits.length} raw hits`;
             } else if (evObj.type === 'error') {
               toast(evObj.error || 'Search error', 'err');
             }
@@ -3916,7 +3943,12 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
       mb.className = 'badge ' + (isLan ? 'info' : 'ok');
 
       // Live Server Manager status (fixes stale "Standalone" display when Server Manager is online!)
-      const smOnline = !!(h.server_manager_synced || (STATE.summary && STATE.summary.ecosystem && STATE.summary.ecosystem.server_manager_online));
+      const eco = (STATE.summary && STATE.summary.ecosystem) || {};
+      const smOnline = !!(
+        h.server_manager_synced
+        || (eco.server_manager && eco.server_manager.online)
+        || eco.server_manager_online
+      );
       const smb = document.getElementById('hostingSmBadge');
       smb.textContent = smOnline ? 'Server Manager: Online' : 'Server Manager: Standalone';
       smb.className = 'badge ' + (smOnline ? 'ok' : 'info');

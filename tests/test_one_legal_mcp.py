@@ -1303,7 +1303,13 @@ def test_hybrid_sanctuary_studio_layout_pdf_first_and_ephemeral_guard(tmp_path: 
     ):
         assert marker in html, f"Missing Hybrid Studio marker: {marker}"
 
-    # Word-boundary truncation never slices mid-word or leaves dangling '('
+    # Prevent CSS Grid auto-placement bug: never leave `0px` placeholder tracks for `display: none` panes
+    assert "grid-template-columns: 0px" not in html
+    assert "0px 0px minmax(0, 1fr)" not in html
+    assert "ecosystem.server_manager" in html or "eco.server_manager" in html
+    assert "total_candidates" in html and "indexed_pages_total" in html
+
+    # Word-boundary truncation + legacy mid-word checkbox repair
     assert _trim_at_word_boundary("alpha beta gamma", 11) == "alpha beta…"
     assert _trim_at_word_boundary("alpha beta gamma", 10) == "alpha…"
     t_waive = _trim_at_word_boundary("Request to waive your court fees for Case 26FL000123", 28)
@@ -1312,18 +1318,29 @@ def test_hybrid_sanctuary_studio_layout_pdf_first_and_ephemeral_guard(tmp_path: 
     assert len(t_waive) <= 28
     t_paren = _trim_at_word_boundary("Temporary Emergency Orders (Family Law Ex Parte Request)", 38)
     assert "(" not in t_paren and t_paren.endswith("…")
+    assert _trim_at_word_boundary("My gross monthly household income (before d", 64) == "My gross monthly household income"
 
     summary = build_extractive_doc_summary(
         title="FW-001 Request to Waive Court Fees",
-        first_pages_text="Request to Waive Court Fees — Jane Doe v. John Smith, Case 26FL000123.",
+        first_pages_text=(
+            "Request to Waive Court Fees — Jane Doe v. John Smith, Case 26FL000123. "
+            "Check here if you asked the court to waive your court fees in the last six months. "
+            "I agree that one or more domestic violence restraining/protective orders are in effect."
+        ),
         doc_status="Accepted",
         page_count=2,
         form_codes=["FW-001"],
         checked_labels=[
-            "I am asking the court to waive your court fees and costs because of financial hardship"
+            "Check here if you asked the court to waive yo",
+            "I agree that one or more domestic violence restrain",
+            "My gross monthly household income (before d",
         ],
     )
-    assert "waive yo…" not in summary
+    assert "waive your court fees" in summary
+    assert "waive yo;" not in summary and "waive yo…" not in summary
+    assert "restrain;" not in summary
+    assert "(before d" not in summary
+    assert "household income" in summary
     assert len(summary) <= 255
 
     # Ephemeral port=0 (and pytest runs) MUST NEVER overwrite the live Server Manager reverse-proxy port
