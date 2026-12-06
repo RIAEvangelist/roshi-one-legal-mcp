@@ -1,0 +1,18 @@
+{
+  "name": "roshi-one-legal-mcp",
+  "displayName": "Roshi's One Legal MCP",
+  "version": "0.1.0",
+  "description": "Court clerk, eFiling, Physical Court Filing, eService, Courtesy Copy Delivery, Service of Process, Sheriff Delivery, rejection monitoring, and SHA-256 conformed-copy vault MCP server, CLI, and localhost dashboard for One Legal.",
+  "author": {
+    "name": "RIAEvangelist (Roshi)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "homepage": "https://riaevangelist.github.io/roshi-one-legal-mcp/",
+  "repository": "https://github.com/RIAEvangelist/roshi-one-legal-mcp",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Connect my One Legal account and sync my active court filings, clerk messages, and conformed copies into my local vault",
+    "Check for any Rejected by Court or Action Needed orders and show the exact Message from the Court Clerk",
+    "Prepare a subsequent eFiling with eService and Courtesy Copy Delivery as a One Legal draft without submitting"
+  ]
+}

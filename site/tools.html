@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MCP Tools Reference · Roshi's One Legal MCP</title>
+  <link rel="icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
+        <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
+      </a>
+      <nav class="site-nav">
+        <a href="index.html">Overview</a>
+        <a href="filing.html">Filing &amp; Service</a>
+        <a href="monitoring.html">Clerk Monitoring</a>
+        <a href="tools.html" aria-current="page">MCP Tools</a>
+        <a href="cli.html">CLI &amp; Hosts</a>
+        <a href="security.html">Vault &amp; Safety</a>
+        <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <span class="eyebrow">FastMCP Tool Catalog</span>
+    <h1>MCP Tools Reference (25 Tools)</h1>
+    <input class="filter-input" id="q" placeholder="Filter tools by name or capability..." oninput="filterRows()" />
+    <table>
+      <thead><tr><th>Tool</th><th>Category</th><th>Description</th></tr></thead>
+      <tbody id="tb">
+        <tr><td><code>one_legal_doctor</code></td><td>Diagnostics</td><td>Inspect accounts, browser detection, DPAPI/crypto backend, vault stats, policy, dashboard &amp; Roshi ecosystem.</td></tr>
+        <tr><td><code>add_account</code></td><td>Accounts</td><td>Add a One Legal account using encrypted local credentials and/or interactive Chrome/Edge login.</td></tr>
+        <tr><td><code>store_credentials</code></td><td>Accounts</td><td>Encrypt &amp; persist One Legal email/password locally (never exposed in logs or replies).</td></tr>
+        <tr><td><code>connect_account</code></td><td>Accounts</td><td>Authenticate via stored encrypted credentials or interactive Chrome/Edge browser + live session verification.</td></tr>
+        <tr><td><code>list_accounts</code></td><td>Accounts</td><td>List configured One Legal accounts (safe metadata only).</td></tr>
+        <tr><td><code>remove_account</code></td><td>Accounts</td><td>Delete an account profile, encrypted credentials, cookies, and browser profile (requires confirmation).</td></tr>
+        <tr><td><code>set_default_account</code></td><td>Accounts</td><td>Switch the default account alias used when <code>account</code> is omitted.</td></tr>
+        <tr><td><code>sync_docket</code></td><td>Monitoring</td><td>Incremental sync of orders, matters, clerk notes, eServe events, watch alerts &amp; conformed-copy downloads.</td></tr>
+        <tr><td><code>list_orders</code></td><td>Docket</td><td>Filter orders from live JSON API (<code>MattersOrderStatus/GetSearchResults</code>) or offline SQLite vault.</td></tr>
+        <tr><td><code>get_order_details</code></td><td>Docket</td><td>Full order dossier: status, court transaction #, clerk messages, returned/submitted docs, eServe opens, receipt &amp; re-file eligibility.</td></tr>
+        <tr><td><code>search_docket</code></td><td>Vault</td><td>Millisecond SQLite FTS5 full-text search across cases, orders, clerk rejection reasons &amp; documents.</td></tr>
+        <tr><td><code>download_order_documents</code></td><td>Downloads</td><td>Download conformed PDFs, individual <code>doc_id</code>s, full ZIP archive, or invoice PDF with SHA-256 hashes.</td></tr>
+        <tr><td><code>list_cases_and_matters</code></td><td>Cases</td><td>Browse Case Portfolio &amp; Matters BFF API, including matter billing summaries &amp; invoices.</td></tr>
+        <tr><td><code>list_drafts</code></td><td>Drafts</td><td>List saved One Legal draft orders via <code>/Drafts/GetDraftListItems</code>.</td></tr>
+        <tr><td><code>lookup_court_filing_rules</code></td><td>Reference</td><td>Live lookup of jurisdictions, states, courts, location codes, sheriff courts, case categories/types, doc types &amp; contacts.</td></tr>
+        <tr><td><code>get_billing_summary</code></td><td>Billing</td><td>Retrieve Billing Center invoices, statements, payments &amp; strictly masked payment methods.</td></tr>
+        <tr><td><code>create_filing_order</code></td><td>Filing</td><td>Prepare (<code>dry_run</code>), stage as Draft (<code>save_draft</code>), or submit eFiling / Physical Filing + optional eService, Process Serving &amp; Courtesy Copy.</td></tr>
+        <tr><td><code>create_eservice_order</code></td><td>Serving</td><td>Prepare, draft, or submit standalone trackable eService orders.</td></tr>
+        <tr><td><code>create_courtesy_copy_order</code></td><td>Delivery</td><td>Prepare, draft, or submit Courtesy Copy Delivery (CCD) or Other Court Delivery (OCD).</td></tr>
+        <tr><td><code>create_service_of_process_order</code></td><td>Serving</td><td>Prepare, draft, or submit Service of Process (personal/agent/posting/mail) or Sheriff Delivery.</td></tr>
+        <tr><td><code>refile_rejected_order</code></td><td>Filing</td><td>Prepare, draft, or trigger One Legal's <code>RE-FILE</code> workflow on a rejected order.</td></tr>
+        <tr><td><code>export_docket</code></td><td>Export</td><td>Export docket &amp; clerk status audit log to Markdown, CSV, or JSON under <code>~/OneLegalExports/</code>.</td></tr>
+        <tr><td><code>manage_watch_rules</code></td><td>Watcher</td><td>List, add, toggle, delete, inspect events, or run-once docket monitoring rules.</td></tr>
+        <tr><td><code>manage_policy</code></td><td>Safety</td><td>Inspect or configure <code>draft_only_mode</code>, <code>max_order_fee_usd</code>, and sealed-case ignore lists (respects CLI lock).</td></tr>
+        <tr><td><code>manage_dashboard</code></td><td>Dashboard</td><td>Start, stop, or inspect the local Court-Clerk Dashboard &amp; REST/SSE API (<code>https://roshi.onelegal.local</code>).</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <script>
+    function filterRows() {
+      const q = document.getElementById('q').value.toLowerCase();
+      document.querySelectorAll('#tb tr').forEach(tr => {
+        tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    }
+  </script>
+  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="cli.html">Next: CLI, Hermes &amp; All AI Hosts →</a></footer>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "roshi-one-legal-mcp",
+  "owner": {
+    "name": "RIAEvangelist"
+  },
+  "plugins": [
+    {
+      "name": "roshi-one-legal-mcp",
+      "source": "./",
+      "description": "Court eFiling, Physical Filing, eService, Courtesy Copy Delivery, Service of Process, Sheriff Delivery, Clerk Rejection Monitoring & SHA-256 Conformed-Copy Vault for One Legal."
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "roshi-one-legal-mcp": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["bootstrap_mcp.py"]
+    }
+  }
+}

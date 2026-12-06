@@ -1,0 +1,10 @@
+{
+  "name": "roshi-one-legal-mcp",
+  "plugins": [
+    {
+      "name": "roshi-one-legal-mcp",
+      "source": "./",
+      "description": "Roshi's One Legal MCP — Court clerk monitoring, eFiling, eService, Courtesy Copies, Service of Process & Conformed-Copy Vault."
+    }
+  ]
+}

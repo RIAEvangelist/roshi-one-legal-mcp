@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Credential Vault &amp; Filing Safety · Roshi's One Legal MCP</title>
+  <link rel="icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
+        <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
+      </a>
+      <nav class="site-nav">
+        <a href="index.html">Overview</a>
+        <a href="filing.html">Filing &amp; Service</a>
+        <a href="monitoring.html">Clerk Monitoring</a>
+        <a href="tools.html">MCP Tools</a>
+        <a href="cli.html">CLI &amp; Hosts</a>
+        <a href="security.html" aria-current="page">Vault &amp; Safety</a>
+        <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <span class="eyebrow">Defense-in-Depth for Legal Teams</span>
+    <h1>Encrypted Credential Vault, Session Serialization &amp; CLI Policy Lock</h1>
+
+    <div class="grid">
+      <div class="card">
+        <h3>OS-Encrypted Credentials</h3>
+        <p>Passwords and session cookies are encrypted via native <strong>Windows DPAPI</strong> (<code>CryptProtectData</code>) on Windows or <strong>PBKDF2-HMAC-SHA256 + <code>0600</code> keyfile</strong> on macOS/Linux under <code>~/.roshi-one-legal-mcp/</code>. Add credentials privately via the localhost dashboard or CLI so they never touch an LLM prompt.</p>
+      </div>
+      <div class="card">
+        <h3>CLI-Lockable Draft-Only Mode</h3>
+        <p>Run <code>roshi-one-legal-cli policy draft-only-on &amp;&amp; roshi-one-legal-cli policy lock</code> so AI agents can prepare and stage One Legal drafts—but can never click final Submit or exceed <code>max_order_fee_usd</code>.</p>
+      </div>
+      <div class="card">
+        <h3>ASP.NET Session Serialization</h3>
+        <p>Live analysis showed One Legal keeps active wizard state in server-side ASP.NET Session. Our per-account re-entrant wizard lock serializes wizard runs cleanly so background docket polling never triggers a 500 error.</p>
+      </div>
+      <div class="card">
+        <h3>Sealed-Case Privacy &amp; Redaction</h3>
+        <p>Exclude sealed/confidential cases, matters, or order IDs from MCP reads and dashboard views, and automatically redact SSNs &amp; payment card numbers across all outputs.</p>
+      </div>
+    </div>
+
+    <h2>Lock Down Policy from CLI</h2>
+    <pre><code>roshi-one-legal-cli policy draft-only-on
+roshi-one-legal-cli policy set-cap --max-fee 250
+roshi-one-legal-cli policy lock</code></pre>
+  </main>
+  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="index.html">Back to Overview</a></footer>
+</body>
+</html>

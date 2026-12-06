@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Clerk Monitoring &amp; Conformed Vault · Roshi's One Legal MCP</title>
+  <link rel="icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
+        <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
+      </a>
+      <nav class="site-nav">
+        <a href="index.html">Overview</a>
+        <a href="filing.html">Filing &amp; Service</a>
+        <a href="monitoring.html" aria-current="page">Clerk Monitoring</a>
+        <a href="tools.html">MCP Tools</a>
+        <a href="cli.html">CLI &amp; Hosts</a>
+        <a href="security.html">Vault &amp; Safety</a>
+        <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <span class="eyebrow">Docket Telemetry &amp; Chain of Custody</span>
+    <h1>Court Clerk Monitoring &amp; SHA-256 Conformed-Copy Vault</h1>
+    <p class="lead">One Legal has no webhooks or WebSockets. Roshi's One Legal MCP runs fast incremental JSON syncs, diffs every order against your local SQLite FTS5 vault, preserves every status transition, and auto-downloads conformed copies the moment the clerk endorses your filing.</p>
+
+    <h2>What Gets Monitored Automatically</h2>
+    <table>
+      <thead><tr><th>Event</th><th>Trigger</th><th>Default Action</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Conformed Copy Ready</strong></td><td>Order transitions to <code>Complete</code> or new <code>Returned</code> doc appears</td><td>Auto-download PDF to <code>~/RoshiOneLegal/cases/&lt;case&gt;/orders/&lt;id&gt;/returned/</code> + SHA-256 hash</td></tr>
+        <tr><td><strong>Court Clerk Rejection</strong></td><td>Order transitions to <code>Rejected by Court</code></td><td>Capture exact <em>Message from the Court Clerk</em> + <em>Message from One Legal</em> + <code>can_refile</code> flag; publish urgent alert</td></tr>
+        <tr><td><strong>Action Needed / Serve Failed</strong></td><td><code>Action Needed</code>, <code>Serve Failed</code>, or <code>Quote Approval Required</code></td><td>Coalesced urgent alert to Agent Board (<code>https://roshi.board.local</code>) &amp; optional Speech MCP (<code>https://roshi.speech.local</code>)</td></tr>
+        <tr><td><strong>eService Opened / Viewed</strong></td><td>Opposing counsel triggers <code>Retrieved</code> or <code>Viewed</code> timestamp</td><td>Log timestamp in <code>eserve_events</code> &amp; notify Agent Board</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Local Vault Layout</h2>
+    <pre><code>~/RoshiOneLegal/
+├── vault.db                                    # SQLite WAL + FTS5 full-text docket index
+├── receipts/                                   # Wizard pre-submit & draft audit screenshots
+└── cases/
+    └── 24STCV01234/
+        └── orders/
+            └── 29847697/
+                ├── returned/                   # Court-stamped conformed copies & Proofs of Service
+                ├── your_files/                 # Original uploaded pleadings
+                ├── archive/                    # Full ZIP bundle (/Document/DownloadAll)
+                └── invoices/                   # One Legal invoice PDFs</code></pre>
+  </main>
+  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="tools.html">Next: 25 MCP Tools Reference →</a></footer>
+</body>
+</html>

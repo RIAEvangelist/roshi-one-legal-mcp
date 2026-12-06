@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Roshi's One Legal MCP — Court Filing, Serving & Conformed Vault</title>
+  <link rel="icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
+        <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
+      </a>
+      <nav class="site-nav">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="filing.html">Filing &amp; Service</a>
+        <a href="monitoring.html">Clerk Monitoring</a>
+        <a href="tools.html">MCP Tools</a>
+        <a href="cli.html">CLI &amp; Hosts</a>
+        <a href="security.html">Vault &amp; Safety</a>
+        <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img class="hero-banner" src="assets/roshi-one-legal-mcp-header.png" alt="Roshi's One Legal MCP Hero Banner" />
+      <div class="hero-body">
+        <span class="eyebrow">Open MCP Server · Standalone CLI · Localhost Sanctuary</span>
+        <h1>Programmatic One Legal Court Filing, Serving &amp; Clerk Monitoring</h1>
+        <p class="lead">
+          Connect your One Legal accounts securely with OS-encrypted local credentials, monitor court clerk acceptances &amp; rejections in real time, archive SHA-256 conformed copies into SQLite FTS5, and draft or submit eFiling, eService, Courtesy Copy, Service of Process, and Sheriff Delivery orders from <strong>Hermes</strong>, <strong>OpenClaw</strong>, <strong>goose</strong>, <strong>Cline</strong>, <strong>Antigravity</strong>, <strong>Claude Code</strong>, or <strong>Codex</strong>.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="cli.html">Quick Setup (Hermes &amp; All Hosts)</a>
+          <a class="btn" href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a>
+          <a class="btn" href="filing.html">Explore Filing &amp; Service</a>
+          <a class="btn" href="security.html">Credential Vault &amp; Draft-Only Lock</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="callout">
+      <strong>100% Local-First Software:</strong> Installed and run locally on <strong>your own machine, device, or private server</strong> — never a cloud SaaS. All data, vaults, and encrypted credentials remain on hardware you control (defaults to <code>local_only</code>; optional Bearer-authenticated Intranet/LAN hosting is opt-in).
+    </div>
+
+    <h2>Explore by Topic</h2>
+    <div class="grid">
+      <a class="card" href="filing.html">
+        <h3>Filing, eService &amp; Courtesy Copies</h3>
+        <p>eFiling, Physical Filing, Case Initiation, File+Serve+File, Courtesy Copy Delivery (CCD), Service of Process, Sheriff Delivery, and Re-Filing rejected orders—draft-first by default.</p>
+      </a>
+      <a class="card" href="monitoring.html">
+        <h3>Clerk Monitoring &amp; Conformed Vault</h3>
+        <p>Auto-detect court acceptances, clerk rejection notes, and eServe opens. Auto-download conformed PDFs &amp; invoices into <code>~/RoshiOneLegal/</code> with SHA-256 verification.</p>
+      </a>
+      <a class="card" href="tools.html">
+        <h3>25 MCP Tools Reference</h3>
+        <p>Filterable catalog covering account onboarding, live court lookups, order drafting, billing summaries, watch rules, and the localhost dashboard.</p>
+      </a>
+      <a class="card" href="security.html">
+        <h3>Encrypted Credentials &amp; Safety</h3>
+        <p>Windows DPAPI &amp; POSIX <code>0600</code> encrypted credential storage, serialized ASP.NET wizard locks, CLI-lockable <code>draft_only_mode</code>, and sealed-case ignore lists.</p>
+      </a>
+    </div>
+
+    <h2>Quick Install</h2>
+    <pre><code>{
+  "mcpServers": {
+    "roshi-one-legal-mcp": {
+      "command": "python",
+      "args": ["C:/path/to/roshi-one-legal-mcp/bootstrap_mcp.py"]
+    }
+  }
+}</code></pre>
+  </main>
+  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · Canonical URL: <code>https://roshi.onelegal.local</code> · MIT License</footer>
+</body>
+</html>
