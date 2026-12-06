@@ -1278,10 +1278,75 @@ def test_document_types_catalog_no_fee_and_locator_links(tmp_path: Path) -> None
     assert cat["default_limits"]["post_judgment_waiver_expiry_days"] == 60
 
 
+def test_hybrid_sanctuary_studio_layout_pdf_first_and_ephemeral_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Hybrid Sanctuary Studio controls, PDF-first default, word-boundary summaries, and port=0 proxy guard."""
+    import one_legal_mcp.dashboard as dash_mod
+    from one_legal_mcp.dashboard import render_dashboard_html
+    from one_legal_mcp.enrichment import _trim_at_word_boundary, build_extractive_doc_summary
 
+    html = render_dashboard_html(8794)
+    assert "http://127.0.0.1:" not in html
+    for marker in (
+        "pane-resizer",
+        "toggleTheaterMode",
+        "toggleImmersiveMode",
+        "fullscreenchange",
+        "exitImmersiveBtn",
+        "roshi_onelegal_studio_v2",
+        "async function openDocument(oid, docId, mode = 'pdf'",
+        "Manifest",
+        "PDF / Scan",
+        "icon-dock",
+        "right-rail-strip",
+        "hostingDialog",
+        "Server Manager: Online",
+    ):
+        assert marker in html, f"Missing Hybrid Studio marker: {marker}"
 
+    # Word-boundary truncation never slices mid-word or leaves dangling '('
+    assert _trim_at_word_boundary("alpha beta gamma", 11) == "alpha beta…"
+    assert _trim_at_word_boundary("alpha beta gamma", 10) == "alpha…"
+    t_waive = _trim_at_word_boundary("Request to waive your court fees for Case 26FL000123", 28)
+    assert not t_waive.endswith("yo…")
+    assert t_waive.endswith("…")
+    assert len(t_waive) <= 28
+    t_paren = _trim_at_word_boundary("Temporary Emergency Orders (Family Law Ex Parte Request)", 38)
+    assert "(" not in t_paren and t_paren.endswith("…")
 
+    summary = build_extractive_doc_summary(
+        title="FW-001 Request to Waive Court Fees",
+        first_pages_text="Request to Waive Court Fees — Jane Doe v. John Smith, Case 26FL000123.",
+        doc_status="Accepted",
+        page_count=2,
+        form_codes=["FW-001"],
+        checked_labels=[
+            "I am asking the court to waive your court fees and costs because of financial hardship"
+        ],
+    )
+    assert "waive yo…" not in summary
+    assert len(summary) <= 255
 
-
-
+    # Ephemeral port=0 (and pytest runs) MUST NEVER overwrite the live Server Manager reverse-proxy port
+    calls: list[dict] = []
+    monkeypatch.setattr(dash_mod, "register_with_server_manager", lambda **kw: calls.append(kw) or {"registered": True})
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    store = AccountStore(config_dir=tmp_path / "cfg")
+    vault = DocketVault(tmp_path / "vault")
+    pol_store = PolicyStore(config_dir=tmp_path / "cfg")
+    rule_store = WatchRuleStore(config_dir=tmp_path / "cfg")
+    dash = OneLegalDashboardServer(
+        host="127.0.0.1",
+        port=0,
+        store=store,
+        vault=vault,
+        policy_store=pol_store,
+        rule_store=rule_store,
+    )
+    try:
+        info = dash.start(background=True)
+        assert info["server_manager"]["skipped_ephemeral"] is True
+        assert info["server_manager"]["registered"] is False
+        assert calls == []
+    finally:
+        dash.stop()
 

@@ -427,25 +427,47 @@ class OneLegalDashboardServer:
                             return
                         pages = srv.vault.list_document_pages(did, order_id=str(rec.get("order_id") or ""))
                         hit = next((p for p in pages if int(p.get("page_number") or 0) == pg_num), None)
-                        raw_png = str((hit or {}).get("rendered_png_path") or "")
-                        if not raw_png:
-                            self._send_json({"error": "page_image_not_found"}, status=HTTPStatus.NOT_FOUND)
-                            return
-                        png_path = Path(raw_png).resolve()
                         vault_root = srv.vault.vault_dir.resolve()
-                        try:
-                            png_path.relative_to(vault_root)
-                        except ValueError:
-                            self._send_json({"error": "forbidden_path"}, status=HTTPStatus.FORBIDDEN)
-                            return
-                        if not png_path.is_file():
+                        raw_png = str((hit or {}).get("rendered_png_path") or "")
+                        data: bytes | None = None
+                        if raw_png:
+                            png_path = Path(raw_png).resolve()
+                            try:
+                                png_path.relative_to(vault_root)
+                            except ValueError:
+                                self._send_json({"error": "forbidden_path"}, status=HTTPStatus.FORBIDDEN)
+                                return
+                            if png_path.is_file():
+                                data = png_path.read_bytes()
+                        # On-demand single-page PyMuPDF render fallback so PDF-first view works for 100% of vaulted PDFs
+                        if data is None and pg_num >= 1:
+                            raw_pdf = str(rec.get("local_path") or "")
+                            if raw_pdf:
+                                pdf_path = Path(raw_pdf).resolve()
+                                try:
+                                    pdf_path.relative_to(vault_root)
+                                except ValueError:
+                                    self._send_json({"error": "forbidden_path"}, status=HTTPStatus.FORBIDDEN)
+                                    return
+                                if pdf_path.is_file():
+                                    try:
+                                        import fitz  # type: ignore
+
+                                        with fitz.open(str(pdf_path)) as doc_pdf:
+                                            if 1 <= pg_num <= len(doc_pdf):
+                                                pg = doc_pdf[pg_num - 1]
+                                                scale = min(150.0 / 72.0, 1600.0 / max(1.0, float(pg.rect.width)))
+                                                pix = pg.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                                                data = pix.tobytes("png")
+                                    except Exception:
+                                        data = None
+                        if data is None:
                             self._send_json({"error": "page_image_not_found"}, status=HTTPStatus.NOT_FOUND)
                             return
-                        data = png_path.read_bytes()
                         self.send_response(HTTPStatus.OK)
                         self.send_header("Content-Type", "image/png")
                         self.send_header("Content-Length", str(len(data)))
-                        self.send_header("Cache-Control", "private, max-age=300")
+                        self.send_header("Cache-Control", "private, max-age=3600")
                         self.end_headers()
                         self.wfile.write(data)
                         return
@@ -1039,16 +1061,27 @@ class OneLegalDashboardServer:
         if self.is_running:
             return self.status()
         self._sse_shutdown.clear()
+        requested_port = int(self.port)
         self._httpd = ThreadingHTTPServer((self.host, self.port), self._make_handler())
         self._httpd.daemon_threads = True
         self.port = int(self._httpd.server_address[1])
         h_cfg = load_hosting_config(self.store.config_dir)
-        reg = register_with_server_manager(
-            port=self.port,
-            bind_host=self.host,
-            expected_exposure=h_cfg["mode"],
-            health_url=f"{CANONICAL_URL}/api/v1/health",
-        )
+        # Never overwrite the live Server Manager reverse-proxy port from ephemeral (port=0) or pytest instances!
+        is_ephemeral_or_test = requested_port == 0 or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        if is_ephemeral_or_test:
+            reg: dict[str, Any] = {
+                "registered": False,
+                "skipped_ephemeral": True,
+                "port": self.port,
+                "url": CANONICAL_URL,
+            }
+        else:
+            reg = register_with_server_manager(
+                port=self.port,
+                bind_host=self.host,
+                expected_exposure=h_cfg["mode"],
+                health_url=f"{CANONICAL_URL}/api/v1/health",
+            )
         self.heartbeat.start()
         if background:
             self._thread = threading.Thread(

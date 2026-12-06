@@ -449,6 +449,20 @@ def _extract_caption_or_lead(
     return out
 
 
+def _trim_at_word_boundary(text: str, max_len: int) -> str:
+    """Truncate cleanly at a word boundary without slicing words or leaving dangling parentheses."""
+    s = _clean_ws(text)
+    if len(s) <= max_len:
+        return s.rstrip(" ,;:-(")
+    cut = s[: max_len - 1]
+    if s[max_len - 1] != " " and " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    cut = cut.rstrip(" ,;:-(")
+    if cut.count("(") > cut.count(")"):
+        cut = cut.rsplit("(", 1)[0].rstrip(" ,;:-")
+    return (cut or s[: max_len - 1].rstrip()) + "…"
+
+
 def build_extractive_doc_summary(
     *,
     title: str,
@@ -469,8 +483,7 @@ def build_extractive_doc_summary(
         n_rej = len(efm_parsed.get("document_statuses") or [])
         prefix = f"Court rejected {n_rej} document(s)" if n_rej else "Court rejection notice"
         if rsns:
-            s = f"{prefix}: {rsns[0]}"
-            return s[:250].rstrip() + ("…" if len(s) > 250 else "")
+            return _trim_at_word_boundary(f"{prefix}: {rsns[0]}", 250)
         return f"{prefix}. Inspect the rejection PDF/MD for full details."
 
     if efm_parsed and efm_parsed.get("kind") == "efm_confirmation":
@@ -484,8 +497,7 @@ def build_extractive_doc_summary(
             parts.append(f"Reject: {efm_parsed['reject_reasons'][0]}")
         elif efm_parsed.get("submitter_comments"):
             parts.append(f"Note: {efm_parsed['submitter_comments']}")
-        s = " · ".join(parts)
-        return s[:255].rstrip() + ("…" if len(s) > 255 else "")
+        return _trim_at_word_boundary(" · ".join(parts), 255)
 
     if tl in ("receipt", "invoice") or tl.startswith("receipt "):
         m_tot = re.search(r"(?:Total|Amount\s+Paid|Grand\s+Total)[^\n$]{0,20}(\$[0-9,.]+)", first_pages_text or "", re.I)
@@ -502,7 +514,7 @@ def build_extractive_doc_summary(
         else:
             parts.append(f"Form {primary_code}")
 
-    # Clean checked box labels for Judicial Council forms
+    # Clean checked box labels for Judicial Council forms (word-boundary trimmed, never mid-word!)
     useful_checks: list[str] = []
     for raw_lbl in checked_labels or []:
         lbl = _clean_ws(raw_lbl)
@@ -510,8 +522,8 @@ def build_extractive_doc_summary(
             continue
         if lbl.lower() in ("yes", "no", "other", "petitioner", "respondent"):
             continue
-        short = lbl[:48].rstrip(" ,;:-")
-        if short not in useful_checks:
+        short = _trim_at_word_boundary(lbl, 60)
+        if short and short not in useful_checks:
             useful_checks.append(short)
         if len(useful_checks) >= 3:
             break
@@ -530,10 +542,7 @@ def build_extractive_doc_summary(
         st_note = f" ({doc_status})" if doc_status else ""
         return f"{title or pg_note}{st_note}."
 
-    out = " — ".join(parts)
-    if len(out) > 255:
-        out = out[:254].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
-    return out
+    return _trim_at_word_boundary(" — ".join(parts), 255)
 
 
 def derive_filing_headline(
