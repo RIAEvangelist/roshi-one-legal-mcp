@@ -1367,3 +1367,116 @@ def test_hybrid_sanctuary_studio_layout_pdf_first_and_ephemeral_guard(tmp_path: 
     finally:
         dash.stop()
 
+
+def test_jti_wizard_helpers_consent_default_and_fee_extraction(tmp_path: Path) -> None:
+    """Verify JTI Kendo matching, complaint/party selection, eService consent default, and fee total extraction."""
+    from one_legal_mcp.wizard import (
+        _extract_estimated_fee_usd,
+        _match_kendo_item,
+        _normalize_assignment_type,
+        _pick_complaint_item,
+        _pick_filing_party_row,
+    )
+
+    # 1. Kendo DropDownList matching (exact -> punctuation-normalized -> shortest substring -> token set)
+    doc_types = [
+        {"Value": "101", "Text": "Proof - Electronic Service"},
+        {"Value": "102", "Text": "Proof - Electronic Service (Supplemental Attachment)"},
+        {"Value": "103", "Text": "Request for Order (FL-300)"},
+        {"Value": "104", "Text": " Declaration - Payment History (FL-420)"},
+    ]
+    assert _match_kendo_item(doc_types, "Proof - Electronic Service")["Value"] == "101"
+    assert _match_kendo_item(doc_types, "proof electronic service")["Value"] == "101"
+    assert _match_kendo_item(doc_types, "Declaration - Payment History (FL-420)")["Value"] == "104"
+    assert _match_kendo_item(doc_types, "FL-300")["Value"] == "103"
+    assert _match_kendo_item(doc_types, "Nonexistent Form XYZ") is None
+
+    # 2. Complaint selection prefers primary Petition/Complaint over Appeal unless hinted
+    complaints = [
+        {"Value": "901", "Text": "Family Law Appeal - Dissolution - 10/30/2026"},
+        {"Value": "902", "Text": "FL-632 - Child Support - 04/29/2026"},
+        {"Value": "903", "Text": "Petition - Dissolution w/Minor Child - 10/28/2024"},
+    ]
+    assert _pick_complaint_item(complaints)["Value"] == "903"
+    assert _pick_complaint_item(complaints, "Appeal")["Value"] == "901"
+    assert _pick_complaint_item(complaints, "Child Support")["Value"] == "902"
+
+    # 3. Filing Party matching prefers primary role (Respondent/Petitioner) over secondary/minor rows
+    parties = [
+        {"rowIdx": 0, "PartyDisplayName": "Jane Doe", "FullName": "Jane Doe", "Role": "Petitioner"},
+        {"rowIdx": 1, "PartyDisplayName": "John Q. Smith", "FullName": "John Q. Smith", "Role": "Father"},
+        {"rowIdx": 2, "PartyDisplayName": "John Q. Smith", "FullName": "John Q. Smith", "Role": "Respondent"},
+        {"rowIdx": 3, "PartyDisplayName": "Alex Smith", "FullName": "Alex Smith", "Role": "Minor"},
+    ]
+    picked = _pick_filing_party_row(parties, account_display_name="John Smith")
+    assert picked is not None and picked["rowIdx"] == 2 and picked["Role"] == "Respondent"
+    picked_explicit = _pick_filing_party_row(parties, filing_party_name="Jane Doe", account_display_name="John Smith")
+    assert picked_explicit is not None and picked_explicit["rowIdx"] == 0
+
+    # 4. Assignment type normalization auto-enables eService when recipients are supplied
+    assert _normalize_assignment_type("efiling_only", has_eservice_recipients=False) == "efiling_only"
+    assert _normalize_assignment_type("efiling_only", has_eservice_recipients=True) == "efiling_eservice"
+    assert _normalize_assignment_type("efiling_eservice") == "efiling_eservice"
+    assert _normalize_assignment_type("efiling_serve") == "efiling_serve"
+
+    # 5. Review page fee parsing handles One Legal's `ESTIMATED ORDER TOTAL $27.00`
+    assert _extract_estimated_fee_usd("eFiling Charge $25.00 eServe Charge $2.00 ESTIMATED ORDER TOTAL $27.00") == 27.0
+    assert _extract_estimated_fee_usd("ESTIMATED ORDER TOTAL $0.00") == 0.0
+    assert _extract_estimated_fee_usd("No total yet") is None
+
+    # 6. Dry-run plan defaults consent_to_eservice=True and tracks description_explicit cleanly
+    store = AccountStore(config_dir=tmp_path / "cfg")
+    pol_store = PolicyStore(config_dir=tmp_path / "cfg")
+    wiz = OneLegalOrderWizard(store=store, policy_store=pol_store, vault_dir=tmp_path / "vault")
+    pos_pdf = tmp_path / "POS050_Sample_2026.pdf"
+    pos_pdf.write_bytes(b"%PDF-1.4\n%synthetic\n")
+
+    dry = wiz.create_filing_order(
+        documents=[str(pos_pdf)],
+        document_type="Proof - Electronic Service",
+        case_number="26FL000123",
+        eservice_recipients=["counsel@example.com"],
+        mode="dry_run",
+        dry_run=True,
+    )
+    assert dry["status"] == "dry_run_validated"
+    assert dry["plan"]["consent_to_eservice"] is True
+    assert dry["plan"]["effective_assignment_type"] == "efiling_eservice"
+    assert dry["plan"]["filings"][0]["description_explicit"] is False
+
+
+
+def test_one_legal_twin_bridge_silent_capture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    store = AccountStore(config_dir=tmp_path / "ol_cfg", hydrate_from_env=False)
+    fake_cookies = [
+        {"name": ".AspNetCore.Cookies", "value": "ol-cookie-1", "domain": "platform.onelegal.com", "path": "/", "secure": True},
+    ]
+
+    class _FakeResp:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+
+    class _FakeHttpx:
+        def __init__(self, **kw):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def post(self, url, headers=None):
+            return _FakeResp()
+
+    monkeypatch.setattr(
+        "one_legal_mcp.twin_bridge_client.ensure_twin_bridge_session",
+        lambda *a, **kw: {"session_id": "ol-s1", "browser": "chrome", "profile_directory": "Profile 1"},
+    )
+    monkeypatch.setattr("one_legal_mcp.twin_bridge_client.TwinBridgeClient.get_cookies", lambda *a, **kw: fake_cookies)
+    monkeypatch.setattr("httpx.Client", _FakeHttpx)
+
+    res = store.login_via_browser("primary", headless=False)
+    assert res["status"] == "authenticated"
+    assert res["auth_source"] == "twin_bridge"
+    assert res["cookie_count"] == 1
+    assert store.load_cookie_map("primary")[".AspNetCore.Cookies"] == "ol-cookie-1"
+
+

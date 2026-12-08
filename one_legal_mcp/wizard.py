@@ -274,13 +274,14 @@ def _normalize_filing_items(
                     )
             lead_p = str(raw.get("lead_document_path") or raw.get("path") or "")
             doc_type = str(raw.get("document_type") or raw.get("filing_code") or document_type or "")
-            doc_desc = str(
+            explicit_desc = str(
                 raw.get("document_description")
                 or raw.get("lead_document_description")
                 or raw.get("filing_description")
                 or raw.get("title")
-                or (Path(lead_p).stem if lead_p else "")
-            )
+                or ""
+            ).strip()
+            doc_desc = explicit_desc or (Path(lead_p).stem if lead_p else "")
             sec = str(raw.get("security") or raw.get("lead_document_security") or document_security or "Public")
             items.append(
                 {
@@ -288,6 +289,9 @@ def _normalize_filing_items(
                     "document_type": doc_type,
                     "filing_code": doc_type,
                     "document_description": doc_desc,
+                    "description_explicit": bool(explicit_desc),
+                    "complaint": str(raw.get("complaint") or ""),
+                    "filing_party_name": str(raw.get("filing_party_name") or ""),
                     "lead_document_path": lead_p,
                     "security": sec,
                     "attachments": atts,
@@ -308,13 +312,17 @@ def _normalize_filing_items(
         return []
     items = []
     for idx, p in enumerate(paths, 1):
-        desc = lead_document_description if (idx == 1 and lead_document_description) else Path(str(p)).stem
+        explicit_desc = lead_document_description.strip() if (idx == 1 and lead_document_description) else ""
+        desc = explicit_desc or Path(str(p)).stem
         items.append(
             {
                 "index": idx,
                 "document_type": document_type,
                 "filing_code": document_type,
                 "document_description": desc,
+                "description_explicit": bool(explicit_desc),
+                "complaint": "",
+                "filing_party_name": "",
                 "lead_document_path": str(p),
                 "security": document_security or "Public",
                 "attachments": atts if idx == 1 else [],
@@ -323,6 +331,165 @@ def _normalize_filing_items(
             }
         )
     return items
+
+
+def _norm_lookup(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").strip().lower()).strip()
+
+
+def _match_kendo_item(items: list[dict[str, Any]], target: str) -> dict[str, Any] | None:
+    """Match a One Legal Kendo DropDownList item (`Text`/`Value`) cleanly by exact, normalized, substring, or token overlap."""
+    raw = (target or "").strip()
+    if not raw or not items:
+        return None
+    low = raw.lower()
+    norm_t = _norm_lookup(raw)
+
+    # 1. Exact value or case-insensitive trimmed Text match
+    for it in items:
+        txt = str(it.get("Text") or "").strip()
+        val = str(it.get("Value") or "").strip()
+        if not val and not txt:
+            continue
+        if low == txt.lower() or low == val.lower():
+            return it
+
+    # 2. Punctuation/whitespace normalized exact match
+    for it in items:
+        txt = str(it.get("Text") or "").strip()
+        if txt and _norm_lookup(txt) == norm_t:
+            return it
+
+    # 3. Substring match (prefer shortest Text so exact form doesn't lose to long variant)
+    sub_hits = [
+        it
+        for it in items
+        if low in str(it.get("Text") or "").strip().lower()
+        or (norm_t and norm_t in _norm_lookup(str(it.get("Text") or "")))
+    ]
+    if sub_hits:
+        return min(sub_hits, key=lambda x: len(str(x.get("Text") or "")))
+
+    # 4. Token-set overlap (all meaningful query tokens present in candidate)
+    q_tokens = [tok for tok in norm_t.split() if len(tok) >= 2]
+    if q_tokens:
+        tok_hits = []
+        for it in items:
+            c_norm = _norm_lookup(str(it.get("Text") or ""))
+            c_toks = set(c_norm.split())
+            if all(t in c_toks for t in q_tokens):
+                tok_hits.append(it)
+        if tok_hits:
+            return min(tok_hits, key=lambda x: len(str(x.get("Text") or "")))
+
+    return None
+
+
+def _pick_complaint_item(items: list[dict[str, Any]], complaint_hint: str = "") -> dict[str, Any] | None:
+    """Choose the best complaint from `/JtiOrderDocumentAdd/GetComplaints` (hint -> primary Petition/Complaint -> non-appeal -> first)."""
+    valid = [it for it in items if str(it.get("Value") or "").strip()]
+    if not valid:
+        return None
+    if complaint_hint.strip():
+        matched = _match_kendo_item(valid, complaint_hint)
+        if matched is not None:
+            return matched
+    # Prefer primary Petition / Complaint over Appeal or collateral support filings
+    for it in valid:
+        low = str(it.get("Text") or "").lower()
+        if ("petition" in low or "complaint" in low) and "appeal" not in low:
+            return it
+    for it in valid:
+        low = str(it.get("Text") or "").lower()
+        if "appeal" not in low:
+            return it
+    return valid[0]
+
+
+def _pick_filing_party_row(
+    rows: list[dict[str, Any]],
+    *,
+    filing_party_name: str = "",
+    account_display_name: str = "",
+) -> dict[str, Any] | None:
+    """Select the best matching Filing Party row from `#divDocumentMetaData` without hardcoding any names."""
+    if not rows:
+        return None
+
+    primary_roles = {"respondent", "petitioner", "defendant", "plaintiff", "claimant", "appellant", "moving party"}
+    avoid_roles = {"minor", "child", "non-party", "witness"}
+
+    def _role_rank(row: dict[str, Any]) -> int:
+        r = str(row.get("Role") or "").strip().lower()
+        if r in primary_roles:
+            return 0
+        if r in avoid_roles:
+            return 3
+        return 1
+
+    def _match_by_name(query: str) -> dict[str, Any] | None:
+        q_norm = _norm_lookup(query)
+        if not q_norm:
+            return None
+        q_toks = [t for t in q_norm.split() if len(t) >= 2]
+        exact: list[dict[str, Any]] = []
+        sub: list[dict[str, Any]] = []
+        tok: list[dict[str, Any]] = []
+        for r in rows:
+            name = str(r.get("PartyDisplayName") or r.get("FullName") or "").strip()
+            n_norm = _norm_lookup(name)
+            if not n_norm:
+                continue
+            if n_norm == q_norm:
+                exact.append(r)
+            elif q_norm in n_norm or n_norm in q_norm:
+                sub.append(r)
+            elif q_toks and all(t in set(n_norm.split()) for t in q_toks):
+                tok.append(r)
+        for bucket in (exact, sub, tok):
+            if bucket:
+                return min(bucket, key=_role_rank)
+        return None
+
+    if filing_party_name.strip():
+        hit = _match_by_name(filing_party_name)
+        if hit is not None:
+            return hit
+
+    if account_display_name.strip():
+        hit = _match_by_name(account_display_name)
+        if hit is not None:
+            return hit
+
+    if len(rows) == 1:
+        return rows[0]
+    return None
+
+
+def _normalize_assignment_type(raw: str, *, has_eservice_recipients: bool = False) -> str:
+    low = re.sub(r"[\s\-]+", "_", (raw or "efiling_only").strip().lower())
+    if low in ("efiling_eservice", "efile_eservice", "eservice", "filing_with_eservice", "file_and_eserve"):
+        return "efiling_eservice"
+    if low in ("efiling_serve", "efile_serve", "efile_and_serve", "process_serving", "filing_with_process_serving"):
+        return "efiling_serve"
+    if has_eservice_recipients and low in ("efiling_only", "efiling", "filing_only", ""):
+        return "efiling_eservice"
+    return "efiling_only"
+
+
+def _extract_estimated_fee_usd(body_text: str) -> float | None:
+    """Parse One Legal's Review page `ESTIMATED ORDER TOTAL $XX.XX` or fallback total fee string."""
+    for pat in (
+        r"ESTIMATED\s+ORDER\s+TOTAL\s*:?\s*\$([0-9,]+\.\d{2})",
+        r"Total\s*(?:Estimated\s*)?(?:Charges|Fee|Amount|Order)?\s*:?\s*\$([0-9,]+\.\d{2})",
+    ):
+        m = re.search(pat, body_text or "", re.IGNORECASE)
+        if m:
+            try:
+                return float(m.group(1).replace(",", ""))
+            except ValueError:
+                continue
+    return None
 
 
 def _run_preflight_guardrails(
@@ -598,16 +765,126 @@ class OneLegalOrderWizard:
         case_number: str = "",
         filing_type: str = "SubsequentFiling",
         service_option: str = "",
-    ) -> None:
+    ) -> dict[str, Any]:
+        """Navigate into the order wizard via direct portfolio ID, Recent Cases table, Kendo case lookup, or court dropdowns."""
         if case_portfolio_id:
-            page.goto(f"{ONE_LEGAL_ORIGIN}{start_url}", wait_until="domcontentloaded", timeout=45_000)
-            return
+            page.goto(f"{ONE_LEGAL_ORIGIN}{start_url}", wait_until="networkidle", timeout=45_000)
+            if "idp.onelegal.com" in page.url.lower():
+                raise RuntimeError("Session expired while launching One Legal wizard. Run `connect_account` first.")
+            return {
+                "resolution": "case_portfolio_id",
+                "case_portfolio_id": str(case_portfolio_id),
+                "url": page.url,
+            }
 
-        page.goto(f"{ONE_LEGAL_ORIGIN}{start_url}", wait_until="domcontentloaded", timeout=45_000)
+        page.goto(f"{ONE_LEGAL_ORIGIN}{start_url}", wait_until="networkidle", timeout=45_000)
         if "idp.onelegal.com" in page.url.lower():
             raise RuntimeError("Session expired while launching One Legal wizard. Run `connect_account` first.")
 
-        # Select Jurisdiction / State / Court when dropdowns are present
+        # Strategy A: Match an existing case in the "Recent Cases" table ("Start a New Order")
+        if filing_type != "CaseInitiation" and case_number.strip():
+            norm_cn = re.sub(r"\s+", "", case_number.strip()).lower()
+            norm_court = _norm_lookup(court)
+            recent_matches = page.evaluate(
+                """() => {
+                  const out = [];
+                  for (const tr of document.querySelectorAll('table tr')) {
+                    const link = tr.querySelector('a[href*="/CasePortfolio/Start"], a.ol-spinner');
+                    if (!link) continue;
+                    const txt = (link.innerText || '').trim().toLowerCase();
+                    const href = link.getAttribute('href') || '';
+                    if (!href && !txt.includes('start a new order')) continue;
+                    const cells = Array.from(tr.cells).map(td => (td.innerText || '').trim());
+                    out.push({href, cells, rowText: (tr.innerText || '').trim()});
+                  }
+                  return out;
+                }"""
+            )
+            best_row: dict[str, Any] | None = None
+            for row in recent_matches or []:
+                cell_norms = [re.sub(r"\s+", "", c).lower() for c in (row.get("cells") or [])]
+                row_norm = re.sub(r"\s+", "", str(row.get("rowText") or "")).lower()
+                if norm_cn in cell_norms or norm_cn in row_norm:
+                    if norm_court and norm_court in _norm_lookup(str(row.get("rowText") or "")):
+                        best_row = row
+                        break
+                    if best_row is None:
+                        best_row = row
+            if best_row is not None:
+                href = str(best_row.get("href") or "")
+                m_pid = re.search(r"/Start\w+Order/(\d+)", href)
+                resolved_pid = m_pid.group(1) if m_pid else ""
+                if href:
+                    target_href = href if href.startswith("http") else f"{ONE_LEGAL_ORIGIN}{href}"
+                    page.goto(target_href, wait_until="networkidle", timeout=45_000)
+                else:
+                    page.locator(f'table tr:has-text("{case_number.strip()}") a:has-text("Start a New Order")').first.click()
+                    page.wait_for_load_state("networkidle", timeout=30_000)
+                return {
+                    "resolution": "recent_cases_table",
+                    "case_portfolio_id": resolved_pid,
+                    "url": page.url,
+                }
+
+        # Strategy B: Click Subsequent Filing radio -> Kendo #cases autocomplete lookup
+        if filing_type == "CaseInitiation":
+            radio = page.locator(
+                '#FilingType_CaseInitiation, input[value="CaseInitiation"], label:has-text("Case Initiation")'
+            ).first
+            try:
+                if radio.is_visible(timeout=2_000):
+                    radio.click()
+                    page.wait_for_timeout(800)
+            except Exception:
+                pass
+        else:
+            sub_radio = page.locator(
+                '#FilingType_SubsequentFiling, input[value="SubsequentFiling"], label:has-text("Subsequent Filing")'
+            ).first
+            try:
+                if sub_radio.is_visible(timeout=2_000):
+                    sub_radio.click()
+                    page.wait_for_timeout(900)
+            except Exception:
+                pass
+
+            if case_number.strip():
+                cases_input = page.locator('#cases, input[name="cases"]').first
+                try:
+                    if cases_input.is_visible(timeout=2_500):
+                        cases_input.click()
+                        cases_input.fill(case_number.strip())
+                        page.wait_for_timeout(1_500)
+                        ac_item = page.locator(
+                            '.k-animation-container li, ul#cases_listbox li, ul.k-list li'
+                        ).filter(has_text=case_number.strip()).first
+                        if ac_item.is_visible(timeout=3_000):
+                            ac_item.click()
+                            page.wait_for_timeout(700)
+                            cont_btn = page.locator(
+                                '#btnCaseLookupAndCourtInfoContinueCaseLookup, button:has-text("CONTINUE")'
+                            ).first
+                            if cont_btn.is_visible(timeout=2_500) and not cont_btn.is_disabled():
+                                cont_btn.click()
+                                page.wait_for_load_state("networkidle", timeout=30_000)
+                                return {
+                                    "resolution": "case_lookup_autocomplete",
+                                    "case_portfolio_id": "",
+                                    "url": page.url,
+                                }
+                except Exception:
+                    pass
+
+                # Strategy C: Switch to "Search by court location" if case wasn't in portfolio
+                court_radio = page.locator('#btnCaseLookupAndCourtInfoSelectCourtInfo').first
+                try:
+                    if court_radio.is_visible(timeout=1_500):
+                        court_radio.click()
+                        page.wait_for_timeout(900)
+                except Exception:
+                    pass
+
+        # Fallback: Standard Jurisdiction / State / Court selects + CaseNumber input
         for selector, val in (
             ('select[name*="Jurisdiction" i], #Jurisdiction', jurisdiction),
             ('select[name*="State" i], #State', state),
@@ -617,24 +894,17 @@ class OneLegalOrderWizard:
                 continue
             loc = page.locator(selector).first
             try:
-                if loc.is_visible(timeout=2_500):
+                if loc.is_visible(timeout=2_000):
                     loc.select_option(label=val)
                     page.wait_for_timeout(450)
             except Exception:
                 pass
 
-        if filing_type == "CaseInitiation":
-            radio = page.locator('input[value="CaseInitiation"], label:has-text("Start a new case")').first
-            try:
-                if radio.is_visible(timeout=1_500):
-                    radio.click()
-            except Exception:
-                pass
-        elif case_number:
+        if filing_type != "CaseInitiation" and case_number.strip():
             cn = page.locator('input[name*="CaseNumber" i], input[placeholder*="Case Number" i]').first
             try:
-                if cn.is_visible(timeout=2_500):
-                    cn.fill(case_number)
+                if cn.is_visible(timeout=2_000):
+                    cn.fill(case_number.strip())
                     page.wait_for_timeout(500)
             except Exception:
                 pass
@@ -647,15 +917,26 @@ class OneLegalOrderWizard:
             except Exception:
                 pass
 
+        return {
+            "resolution": "manual_form_or_fallback",
+            "case_portfolio_id": "",
+            "url": page.url,
+        }
+
     def _upload_documents_plupload(self, page: Any, documents: list[dict[str, Any]]) -> list[str]:
-        """Upload one or more local PDF/DOCX files via One Legal's Plupload `#uploaderPickFile` input."""
+        """Upload one or more local PDF/DOCX files via One Legal's Plupload `#uploader-hidden-file-input` hook."""
         uploaded: list[str] = []
         for doc in documents:
             file_path = doc["path"]
-            # Prefer hidden <input type="file"> attached by Plupload, falling back to file chooser
-            file_input = page.locator('input[type="file"]').first
-            if file_input.count() > 0:
-                file_input.set_input_files(file_path)
+            hidden_in = page.locator("#uploader-hidden-file-input")
+            html5_in = page.locator('input[type="file"][id^="html5_"]').first
+            any_in = page.locator('input[type="file"]').first
+            if hidden_in.count() > 0:
+                hidden_in.set_input_files(file_path)
+            elif html5_in.count() > 0:
+                html5_in.set_input_files(file_path)
+            elif any_in.count() > 0:
+                any_in.set_input_files(file_path)
             else:
                 with page.expect_file_chooser(timeout=10_000) as fc_info:
                     page.locator("#uploaderPickFile, button:has-text('Upload'), a:has-text('Upload')").first.click()
@@ -671,56 +952,164 @@ class OneLegalOrderWizard:
         eff_mode: str,
         order_label: str,
         policy: OneLegalPolicy,
+        extra_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d_%H%M%S")
         shot_path = self._audit_dir() / f"{order_label}_{eff_mode}_{ts}.png"
+        review_url = page.url
+        body_text = ""
+        try:
+            body_text = page.inner_text("body")
+        except Exception:
+            body_text = ""
+        est_fee = _extract_estimated_fee_usd(body_text)
+
+        submit_btn = page.locator(
+            '#Submit, button:has-text("Submit Order"), button:has-text("Place Order"), input[value*="Submit Order" i]'
+        ).first
+        submit_visible = False
+        submit_enabled = False
+        try:
+            submit_visible = submit_btn.is_visible(timeout=1_500)
+            if submit_visible:
+                submit_enabled = not submit_btn.is_disabled()
+        except Exception:
+            submit_visible = False
+            submit_enabled = False
 
         if eff_mode == "save_draft":
-            draft_btn = page.locator('#save-draft, button:has-text("SAVE DRAFT"), a:has-text("SAVE DRAFT")').first
-            draft_clicked = False
-            try:
-                if draft_btn.is_visible(timeout=4_000):
-                    draft_btn.click()
-                    page.wait_for_load_state("networkidle", timeout=15_000)
-                    draft_clicked = True
-            except Exception:
-                draft_clicked = False
+            # Capture audit screenshot on the Review/final page BEFORE SAVE DRAFT redirects to /Drafts
             page.screenshot(path=str(shot_path), full_page=True)
-            return {
-                "status": "draft_saved" if draft_clicked else "staged_in_wizard",
+            draft_clicked = False
+            draft_confirmed = False
+            draft_error = ""
+            draft_btn = None
+            for dsel in (
+                'button[id^="SaveAsDraft"]:visible',
+                '#save-draft:visible',
+                'button:has-text("SAVE DRAFT"):visible',
+                'a:has-text("SAVE DRAFT"):visible',
+                '#btnSaveDraft:visible',
+            ):
+                cand = page.locator(dsel).first
+                try:
+                    if cand.is_visible(timeout=1_200) and not cand.is_disabled():
+                        draft_btn = cand
+                        break
+                except Exception:
+                    continue
+            draft_id = ""
+            if draft_btn is not None:
+                try:
+                    # Capture POST /SaveAsDraft/Post AJAX response directly (One Legal saves in place or redirects to /Drafts)
+                    try:
+                        with page.expect_response(
+                            lambda r: "saveasdraft" in r.url.lower() and r.request.method.upper() == "POST",
+                            timeout=18_000,
+                        ) as save_resp_info:
+                            draft_btn.click()
+                            draft_clicked = True
+                        save_resp = save_resp_info.value
+                        if 200 <= int(save_resp.status) < 400:
+                            draft_confirmed = True
+                            try:
+                                body_txt = save_resp.text()
+                                m_guid = re.search(
+                                    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                                    body_txt or "",
+                                    re.I,
+                                )
+                                if m_guid:
+                                    draft_id = m_guid.group(0)
+                            except Exception:
+                                pass
+                    except Exception:
+                        # Fallback if button navigated synchronously without an AJAX /SaveAsDraft/Post call
+                        if not draft_clicked:
+                            draft_btn.click()
+                            draft_clicked = True
+                        try:
+                            page.wait_for_url("**/Drafts**", timeout=12_000)
+                            draft_confirmed = True
+                        except Exception:
+                            page.wait_for_timeout(1_200)
+                            if "/drafts" in page.url.lower():
+                                draft_confirmed = True
+
+                    # Wait briefly for post-save redirect/toast and fetch newest draft ID from /Drafts/GetDraftListItems
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=8_000)
+                    except Exception:
+                        pass
+                    if not draft_id and draft_clicked:
+                        try:
+                            latest = page.evaluate(
+                                """async () => {
+                                  const r = await fetch('/Drafts/GetDraftListItems?allContacts=false&page=1&pageSize=5', {credentials: 'same-origin'});
+                                  if (!r.ok) return null;
+                                  const d = await r.json();
+                                  return (d && d.Items && d.Items[0]) ? d.Items[0] : null;
+                                }"""
+                            )
+                            if isinstance(latest, dict) and latest.get("Id"):
+                                draft_id = str(latest["Id"])
+                                draft_confirmed = True
+                        except Exception:
+                            pass
+                except Exception as exc:
+                    draft_error = str(exc)
+                    draft_clicked = False
+
+            final_status = "draft_saved" if (draft_clicked and draft_confirmed) else "staged_in_wizard"
+            out: dict[str, Any] = {
+                "status": final_status,
                 "mode": "save_draft",
+                "draft_saved": bool(final_status == "draft_saved"),
+                "draft_id": draft_id,
+                "submit_ready": submit_enabled,
+                "estimated_fee_usd": est_fee,
+                "review_url": review_url,
                 "portal_url": page.url,
+                "drafts_url": f"{ONE_LEGAL_ORIGIN}/Drafts/Index",
                 "audit_screenshot": str(shot_path),
                 "fees_charged": False,
                 "note": (
-                    "Order staged and saved as a One Legal Draft (zero court fees charged). "
-                    "Review and submit at https://platform.onelegal.com/Drafts or call again with mode='submit', dry_run=False, confirm_submit=True."
+                    "Order walked through One Legal wizard and saved as a Draft (zero court fees charged). "
+                    "Review and submit at https://platform.onelegal.com/Drafts/Index or call again with "
+                    "mode='submit', dry_run=False, confirm_submit=True."
+                    if final_status == "draft_saved"
+                    else f"Wizard reached {review_url} but could not confirm SAVE DRAFT POST/redirect"
+                    + (f" ({draft_error})" if draft_error else "")
+                    + ". Inspect audit_screenshot and portal_url."
                 ),
             }
+            if draft_error:
+                out["draft_error"] = draft_error
+            if extra_meta:
+                out.update(extra_meta)
+            return out
 
         # eff_mode == "submit" — inspect estimated total before clicking final Submit!
-        body_text = page.inner_text("body")
-        fee_match = re.search(r"Total\s*(?:Estimated\s*)?(?:Charges|Fee|Amount)?\s*:?\s*\$([0-9,]+\.\d{2})", body_text, re.IGNORECASE)
-        est_fee = float(fee_match.group(1).replace(",", "")) if fee_match else None
         policy.assert_can_submit(estimated_fee_usd=est_fee)
 
-        submit_btn = page.locator(
-            'button:has-text("Submit Order"), button:has-text("Place Order"), input[value*="Submit Order" i]'
-        ).first
-        if not submit_btn.is_visible(timeout=5_000):
+        if not submit_visible or not submit_enabled:
             page.screenshot(path=str(shot_path), full_page=True)
-            return {
+            out = {
                 "status": "review_required",
                 "mode": "submit",
+                "submit_ready": False,
                 "estimated_fee_usd": est_fee,
                 "portal_url": page.url,
                 "audit_screenshot": str(shot_path),
                 "message": (
-                    "Wizard paused before final submission because court-specific required fields "
-                    "(e.g., document type, filing party, or payment confirmation) still need selection. "
+                    "Wizard paused before final submission because `#Submit` is disabled or not yet visible "
+                    "(e.g., required filing party, document metadata, or payment confirmation still needs review). "
                     "Inspect the audit screenshot or save as draft."
                 ),
             }
+            if extra_meta:
+                out.update(extra_meta)
+            return out
 
         submit_btn.click()
         page.wait_for_load_state("networkidle", timeout=30_000)
@@ -728,7 +1117,7 @@ class OneLegalOrderWizard:
 
         conf_text = page.inner_text("body")
         ord_m = re.search(r"Order\s*#?\s*(\d{6,12})", conf_text, re.IGNORECASE)
-        return {
+        out = {
             "status": "submitted",
             "mode": "submit",
             "order_id": ord_m.group(1) if ord_m else "",
@@ -736,6 +1125,9 @@ class OneLegalOrderWizard:
             "portal_url": page.url,
             "audit_screenshot": str(shot_path),
         }
+        if extra_meta:
+            out.update(extra_meta)
+        return out
 
     # --- Public Order Builders ---
 
@@ -774,7 +1166,9 @@ class OneLegalOrderWizard:
         clerk_message: str = "",
         notification_emails: list[str] | None = None,
         # Fees, No-Fee, Fee Waiver & Exemption handling (One Legal + Tyler Tech parity)
+        complaint: str = "",
         filing_party_name: str = "",
+        consent_to_eservice: bool = True,
         use_fee_waiver: bool = False,
         fee_mode: str = "standard",
         exemption_type: str = "",
@@ -864,6 +1258,12 @@ class OneLegalOrderWizard:
             "case_type_code": case_type_code,
             "case_title": case_title,
             "assignment_type": assignment_type,
+            "effective_assignment_type": _normalize_assignment_type(
+                assignment_type, has_eservice_recipients=bool(eservice_recipients)
+            ),
+            "complaint": complaint,
+            "filing_party_name": filing_party_name,
+            "consent_to_eservice": bool(consent_to_eservice),
             "filings": filing_items,
             "filing_count": len(filing_items),
             "documents": valid_docs,
@@ -907,75 +1307,463 @@ class OneLegalOrderWizard:
                 ),
             }
 
-        def _apply_party_exemption(page: Any) -> None:
-            if not party_exemption["checked"]:
-                return
-            try:
-                cb = page.locator(
-                    'input[type="checkbox"][name*="Exempt" i], input[type="checkbox"][id*="Exempt" i], '
-                    'label:has-text("Party is exempt from fees") input[type="checkbox"]'
-                ).first
-                if cb.is_visible(timeout=2_000) and not cb.is_checked():
-                    cb.check()
-                    page.wait_for_timeout(350)
-                if party_exemption["dropdown_value"]:
-                    sel = page.locator('select[name*="Exempt" i], select[id*="Exempt" i], select[name*="Waiver" i]').first
-                    if sel.is_visible(timeout=1_500):
-                        sel.select_option(label=party_exemption["dropdown_value"])
-                        page.wait_for_timeout(300)
-            except Exception:
-                pass
+        def _wait_for_kendo_dd_items(page: Any, selector: str, timeout_ms: int = 12_000) -> list[dict[str, Any]]:
+            deadline = dt.datetime.now(dt.timezone.utc) + dt.timedelta(milliseconds=timeout_ms)
+            while dt.datetime.now(dt.timezone.utc) < deadline:
+                items = page.evaluate(
+                    """(sel) => {
+                      if (!window.jQuery) return [];
+                      const dd = jQuery(sel).data('kendoDropDownList');
+                      if (!dd || !dd.dataSource) return [];
+                      const arr = dd.dataSource.data().toJSON();
+                      return Array.isArray(arr) ? arr : [];
+                    }""",
+                    selector,
+                )
+                if items:
+                    return list(items)
+                page.wait_for_timeout(300)
+            return []
 
-        def _stage_filing_items(page: Any) -> None:
+        def _set_kendo_dd_value(page: Any, selector: str, value: str) -> dict[str, Any]:
+            return page.evaluate(
+                """([sel, val]) => {
+                  const dd = jQuery(sel).data('kendoDropDownList');
+                  if (!dd) return {ok: false};
+                  dd.value(String(val));
+                  dd.trigger('change');
+                  return {ok: true, value: dd.value(), text: dd.text()};
+                }""",
+                [selector, value],
+            )
+
+        def _fill_jti_order_info(page: Any, progress: dict[str, Any]) -> None:
+            if "/jtiorderinfo" not in page.url.lower():
+                return
+            eff_assign = _normalize_assignment_type(
+                assignment_type, has_eservice_recipients=bool(eservice_recipients)
+            )
+            radio_id = {
+                "efiling_eservice": "#efiling_eservice",
+                "efiling_serve": "#efiling_serve",
+                "efiling_only": "#efiling_only",
+            }[eff_assign]
+            rb = page.locator(radio_id).first
+            if rb.is_visible(timeout=2_500):
+                rb.check()
+                page.wait_for_timeout(250)
+            progress["assignment_type_selected"] = eff_assign
+
+            if matter_billing_code:
+                el = page.locator('#ClientBillingCode, input[name="ClientBillingCode"]').first
+                if el.is_visible(timeout=2_500):
+                    el.fill(matter_billing_code)
+
+            if eff_clerk_message:
+                el = page.locator('#Instructions, textarea[name="Instructions"], textarea[name*="Clerk" i], textarea[maxlength="255"]').first
+                if el.is_visible(timeout=1_500):
+                    el.fill(eff_clerk_message[:CLERK_MESSAGE_MAX_CHARS])
+
+            if include_courtesy_copy:
+                ccd_btn = page.locator("#CCDSubBtn").first
+                try:
+                    if ccd_btn.is_visible(timeout=1_000):
+                        ccd_btn.click()
+                        page.wait_for_timeout(500)
+                except Exception:
+                    pass
+                cb = page.locator('input[name="CourtesyCopy.IncludeCourtesyCopy"], #IncludeCourtesyCopy').first
+                try:
+                    if cb.is_visible(timeout=1_500) and not cb.is_checked():
+                        cb.check()
+                    if courtesy_copy_instructions:
+                        ins = page.locator('textarea[name="CourtesyCopy.Instructions"]').first
+                        if ins.is_visible(timeout=1_500):
+                            ins.fill(courtesy_copy_instructions)
+                except Exception:
+                    pass
+
+            cont = page.locator('#Continue, input[type="submit"][value="CONTINUE"], button:has-text("CONTINUE")').first
+            if cont.is_visible(timeout=4_000) and not cont.is_disabled():
+                cont.click()
+                page.wait_for_load_state("networkidle", timeout=30_000)
+                page.wait_for_timeout(800)
+            progress["steps_completed"].append("JtiOrderInfo")
+
+        def _stage_jti_documents(page: Any, prof: Any, progress: dict[str, Any]) -> None:
+            if "/jtiorderdocuments" not in page.url.lower():
+                return
+            if not filing_items:
+                raise RuntimeError("No documents provided to upload on /JtiOrderDocuments.")
+
+            acct_name = (
+                getattr(prof, "contact_name", "")
+                or getattr(prof, "customer_name", "")
+                or getattr(prof, "display_name", "")
+                or ""
+            ).strip()
+
             for idx, item in enumerate(filing_items):
-                if idx > 0:
+                if idx > 0 or (
+                    page.locator("#addDocument").is_visible(timeout=800)
+                    and not page.locator("#formDocument").is_visible(timeout=400)
+                ):
                     add_btn = page.locator(
-                        'button:has-text("Add another document"), a:has-text("Add another document"), '
-                        'button:has-text("Add Document")'
+                        '#addDocument, button:has-text("ADD DOCUMENT"), button:has-text("Add another document")'
                     ).first
+                    add_btn.click()
+                    page.wait_for_timeout(1_200)
                     try:
-                        if add_btn.is_visible(timeout=2_000):
-                            add_btn.click()
-                            page.wait_for_timeout(600)
+                        page.wait_for_load_state("networkidle", timeout=15_000)
                     except Exception:
                         pass
-                if item.get("document_type"):
-                    dt_sel = page.locator('select[name*="DocumentType" i], #DocumentType').first
+
+                # 1. Select Complaint (#ComplaintId Kendo DropDownList)
+                comp_hint = (item.get("complaint") or complaint or "").strip()
+                comp_items = _wait_for_kendo_dd_items(page, "#ComplaintId", timeout_ms=10_000)
+                matched_comp: dict[str, Any] | None = None
+                if comp_items:
+                    matched_comp = _pick_complaint_item(comp_items, comp_hint)
+                    if matched_comp is not None:
+                        _set_kendo_dd_value(page, "#ComplaintId", str(matched_comp.get("Value") or ""))
+                        page.wait_for_timeout(1_200)
+
+                # 2. Select Document Type (#DocumentType Kendo DropDownList)
+                doc_type_req = (item.get("document_type") or document_type or "").strip()
+                if not doc_type_req:
+                    raise ValueError(
+                        f"Document #{item['index']} ({Path(item['lead_document_path']).name}) is missing `document_type`. "
+                        "Pass an exact court Document Type (e.g. 'Proof - Electronic Service', 'Request for Order')."
+                    )
+                dt_items = _wait_for_kendo_dd_items(page, "#DocumentType", timeout_ms=12_000)
+                matched_dt = _match_kendo_item(dt_items, doc_type_req)
+                if matched_dt is None:
+                    sample_types = [str(x.get("Text") or "").strip() for x in dt_items[:12] if x.get("Text")]
+                    raise ValueError(
+                        f"DocumentType {doc_type_req!r} not found in this court's JTI catalog "
+                        f"({len(dt_items)} document types available; e.g. {', '.join(sample_types[:6])})."
+                    )
+                _set_kendo_dd_value(page, "#DocumentType", str(matched_dt.get("Value") or ""))
+                page.wait_for_timeout(1_600)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=15_000)
+                except Exception:
+                    pass
+
+                # 3. Fill optional explicit Description (#Description) without duplicating DocumentType prefix
+                if item.get("description_explicit") and item.get("document_description"):
+                    desc_in = page.locator("#Description").first
                     try:
-                        if dt_sel.is_visible(timeout=1_500):
-                            dt_sel.select_option(label=item["document_type"])
-                            page.wait_for_timeout(350)
+                        if desc_in.is_visible(timeout=1_500) and not desc_in.is_disabled():
+                            desc_val = str(item["document_description"]).strip()
+                            dt_label = str(matched_dt.get("Text") or "").strip()
+                            if desc_val.lower() != dt_label.lower():
+                                desc_in.fill(desc_val[:250])
                     except Exception:
                         pass
-                if item.get("document_description"):
-                    desc_in = page.locator(
-                        'input[name*="DocumentTitle" i], input[name*="DocumentDescription" i], '
-                        'input[placeholder*="Document Title" i]'
-                    ).first
-                    try:
-                        if desc_in.is_visible(timeout=1_500):
-                            desc_in.fill(item["document_description"])
-                    except Exception:
-                        pass
+
+                # 4. Select Security level if a security dropdown exists
                 if item.get("security") and item["security"] != "Public":
                     sec_sel = page.locator('select[name*="Security" i], select[name*="Confidential" i]').first
                     try:
-                        if sec_sel.is_visible(timeout=1_200):
+                        if sec_sel.is_visible(timeout=1_000):
                             sec_sel.select_option(label=item["security"])
                     except Exception:
                         pass
-                if item.get("lead_document_path"):
-                    matched = [d for d in valid_docs if d["path"] == str(Path(item["lead_document_path"]).expanduser().resolve())]
-                    if matched:
-                        self._upload_documents_plupload(page, matched)
 
-        def _drive(page: Any, _prof: Any) -> dict[str, Any]:
+                # 5. Wait for #divDocumentMetaData Filing Party/On Behalf Of Kendo Grid AJAX load, then select party!
+                party_hint = (item.get("filing_party_name") or filing_party_name or "").strip()
+                selected_party_label = ""
+                party_grids: list[dict[str, Any]] = []
+                pg_deadline = dt.datetime.now(dt.timezone.utc) + dt.timedelta(milliseconds=10_000)
+                while dt.datetime.now(dt.timezone.utc) < pg_deadline:
+                    party_grids = page.evaluate(
+                        """() => {
+                          const root = document.querySelector('#divDocumentMetaData');
+                          if (!root || !window.jQuery) return [];
+                          return Array.from(root.querySelectorAll('[data-role="grid"]')).map(g => {
+                            const kg = jQuery(g).data('kendoGrid');
+                            const items = kg ? kg.dataSource.data().toJSON() : [];
+                            const hasRole = items.some(it => it && it.Role && it.Role !== 'Attorney');
+                            return {id: g.id, hasRole, count: items.length, items: items.map((it, idx) => ({
+                              rowIdx: idx,
+                              PartyId: it.PartyId || '',
+                              FullName: it.FullName || '',
+                              PartyDisplayName: it.PartyDisplayName || it.FullName || '',
+                              Role: it.Role || ''
+                            }))};
+                          });
+                        }"""
+                    ) or []
+                    if any(g.get("hasRole") and g.get("items") for g in party_grids):
+                        break
+                    page.wait_for_timeout(350)
+                party_grid = next((g for g in party_grids if g.get("hasRole") and g.get("items")), None)
+                if party_grid is None:
+                    party_grid = next((g for g in party_grids if g.get("items")), None)
+                if party_grid is not None:
+                    picked = _pick_filing_party_row(
+                        party_grid["items"],
+                        filing_party_name=party_hint,
+                        account_display_name=acct_name,
+                    )
+                    if picked is not None:
+                        gid = party_grid["id"]
+                        ridx = int(picked["rowIdx"])
+                        cb = page.locator(f'#{gid} tbody tr').nth(ridx).locator('input.chkbx, input[type="checkbox"]').first
+                        if cb.is_visible(timeout=2_500):
+                            if not cb.is_checked():
+                                cb.click()
+                                page.wait_for_timeout(1_000)
+                                try:
+                                    page.wait_for_load_state("networkidle", timeout=10_000)
+                                except Exception:
+                                    pass
+                            selected_party_label = f"{picked.get('PartyDisplayName') or picked.get('FullName')} ({picked.get('Role')})"
+                    else:
+                        avail_names = [f"{r.get('PartyDisplayName')} ({r.get('Role')})" for r in party_grid["items"][:8]]
+                        progress["wizard_warnings"].append(
+                            f"Could not auto-match Filing Party for doc #{item['index']}; pass `filing_party_name`. "
+                            f"Available parties: {', '.join(avail_names)}"
+                        )
+
+                # 6. Upload the lead PDF via One Legal's official Plupload hook `#uploader-hidden-file-input`
+                lead_path = str(Path(item["lead_document_path"]).expanduser().resolve())
+                rows_before = page.locator("#DocumentsGrid tbody tr").count()
+                try:
+                    with page.expect_navigation(wait_until="networkidle", timeout=45_000):
+                        page.locator("#uploader-hidden-file-input").set_input_files(lead_path)
+                except Exception:
+                    # Check if an inline portal validation/upload error appeared (no reload occurred)
+                    page.wait_for_timeout(1_500)
+                    err_msg = page.evaluate(
+                        """() => {
+                          const msgs = [];
+                          for (const sel of ['#spanException', '#spanTopLevelUploaderException', '#uploaderConsole', '.field-validation-error']) {
+                            for (const el of document.querySelectorAll(sel)) {
+                              const t = (el.innerText || '').trim();
+                              if (t && el.offsetParent !== null) msgs.push(t);
+                            }
+                          }
+                          return msgs.join(' | ');
+                        }"""
+                    )
+                    rows_after = page.locator("#DocumentsGrid tbody tr").count()
+                    if err_msg and rows_after <= rows_before:
+                        raise RuntimeError(f"One Legal rejected document upload ({Path(lead_path).name}): {err_msg}")
+                    if rows_after <= rows_before:
+                        raise RuntimeError(
+                            f"Document upload did not complete on /JtiOrderDocuments for {Path(lead_path).name} "
+                            f"(DocumentsGrid rows remained {rows_after})."
+                        )
+                page.wait_for_timeout(700)
+                progress["uploaded_documents"].append(
+                    {
+                        "filename": Path(lead_path).name,
+                        "requested_document_type": doc_type_req,
+                        "matched_document_type": str(matched_dt.get("Text") or "").strip(),
+                        "complaint": str((matched_comp or {}).get("Text") or "").strip(),
+                        "filing_party": selected_party_label,
+                    }
+                )
+
+            # Advance from /JtiOrderDocuments -> /JtiOrderFilerInfo (or /OrderEService / /JtiOrderReview)
+            cont = page.locator('#Continue, button:has-text("CONTINUE")').first
+            if not cont.is_visible(timeout=5_000) or cont.is_disabled():
+                raise RuntimeError(
+                    "CONTINUE button remained disabled on /JtiOrderDocuments after document upload."
+                )
+            cont.click()
+            page.wait_for_load_state("networkidle", timeout=30_000)
+            page.wait_for_timeout(800)
+            progress["steps_completed"].append("JtiOrderDocuments")
+
+        def _handle_jti_filer_info(page: Any, progress: dict[str, Any]) -> None:
+            if "/jtiorderfilerinfo" not in page.url.lower():
+                return
+            rows = page.locator("table tbody tr")
+            row_count = rows.count()
+            verified_rows: list[dict[str, Any]] = []
+            all_consent_yes = row_count > 0
+
+            for ridx in range(row_count):
+                row = rows.nth(ridx)
+                row_txt = (row.inner_text() or "").strip()
+                row_low = row_txt.lower()
+                edit_link = row.locator("a.k-grid-Edit, a[aria-label='Edit']").first
+                if not edit_link.is_visible(timeout=1_500):
+                    continue
+
+                # Read existing party flags BEFORE opening modal (modal leaves #EfspFeeWaiverFiled unchecked!)
+                had_fee_waiver = "fee exemption: fee waiver" in row_low
+                had_govt_exempt = "fee exemption: government" in row_low
+                had_first_app_paid = "first appearance fees paid: yes" in row_low
+                had_consent_yes = "consent to eservice: yes" in row_low
+
+                want_eservice = bool(consent_to_eservice)
+                want_existing_waiver = (fee_mode_l == "waiver_existing") or (
+                    had_fee_waiver and fee_mode_l == "standard" and not use_fee_waiver
+                )
+                want_concurrent_waiver = fee_mode_l == "waiver_concurrent"
+                want_govt_exempt = (party_exemption["exemption_type"] == "government_agency") or (
+                    had_govt_exempt and fee_mode_l == "standard"
+                )
+                want_first_app_paid = had_first_app_paid
+
+                needs_edit = (
+                    (want_eservice != had_consent_yes)
+                    or (want_existing_waiver and not had_fee_waiver)
+                    or want_concurrent_waiver
+                    or (want_govt_exempt and not had_govt_exempt)
+                )
+                if needs_edit:
+                    edit_link.click()
+                    save_btn = page.locator("#saveAdditionalInfoTags").first
+                    save_btn.wait_for(state="visible", timeout=5_000)
+
+                    def _set_cb(sel: str, desired: bool) -> None:
+                        el = page.locator(sel).first
+                        try:
+                            if el.is_visible(timeout=800):
+                                if desired and not el.is_checked():
+                                    el.check()
+                                elif not desired and el.is_checked():
+                                    el.uncheck()
+                        except Exception:
+                            pass
+
+                    _set_cb("#EfspFirstAppearancePaid", want_first_app_paid)
+                    _set_cb("#EfspFeeWaiverFiled", want_existing_waiver)
+                    _set_cb("#EfspGovermentExempt", want_govt_exempt)
+                    if want_concurrent_waiver:
+                        _set_cb("#FeesWaived", True)
+                        page.wait_for_timeout(300)
+                        _set_kendo_dd_value(page, "#FeesType", "FEE_WAIVER")
+                    elif want_govt_exempt and not page.locator("#EfspGovermentExempt").is_visible(timeout=300):
+                        _set_cb("#FeesWaived", True)
+                        page.wait_for_timeout(300)
+                        _set_kendo_dd_value(page, "#FeesType", "GOVT_ENTITY")
+                    _set_cb("#EService", want_eservice)
+
+                    save_btn.click()
+                    page.wait_for_timeout(1_200)
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=15_000)
+                    except Exception:
+                        pass
+
+                # Re-read row text AFTER save to verify Consent to eService & Fee exemption!
+                after_txt = re.sub(r"\s+", " ", (page.locator("table tbody tr").nth(ridx).inner_text() or "").strip())
+                consent_ok = "consent to eservice: yes" in after_txt.lower()
+                if want_eservice and not consent_ok:
+                    all_consent_yes = False
+                verified_rows.append(
+                    {
+                        "row_text": after_txt,
+                        "consent_to_eservice_yes": consent_ok,
+                        "fee_waiver_active": "fee exemption: fee waiver" in after_txt.lower(),
+                    }
+                )
+
+            progress["filer_info_parties"] = verified_rows
+            progress["consent_to_eservice_verified"] = bool(verified_rows and all_consent_yes) if consent_to_eservice else None
+
+            cont = page.locator('#Continue, button:has-text("CONTINUE")').first
+            if cont.is_visible(timeout=4_000) and not cont.is_disabled():
+                cont.click()
+                page.wait_for_load_state("networkidle", timeout=30_000)
+                page.wait_for_timeout(800)
+            progress["steps_completed"].append("JtiOrderFilerInfo")
+
+        def _handle_jti_eservice(page: Any, progress: dict[str, Any]) -> None:
+            if "/ordereservice" not in page.url.lower():
+                return
+            wanted = [str(r).strip() for r in (eservice_recipients or []) if str(r).strip()]
+            if not wanted:
+                skip_btn = page.locator('#Skip, button:has-text("SKIP E-SERVICE")').first
+                if skip_btn.is_visible(timeout=2_500):
+                    skip_btn.click()
+                    page.wait_for_load_state("networkidle", timeout=30_000)
+                    page.wait_for_timeout(800)
+                progress["steps_completed"].append("OrderEService(skipped)")
+                return
+
+            selected: list[dict[str, str]] = []
+            unmatched: list[str] = []
+            rows_data = page.evaluate(
+                """() => {
+                  const trs = Array.from(document.querySelectorAll('#ServiceRecipient tbody tr'));
+                  return trs.map((tr, idx) => {
+                    const cells = Array.from(tr.cells).map(td => (td.innerText || '').trim());
+                    return {idx, name: cells[1] || '', email: cells[2] || '', text: (tr.innerText || '').trim()};
+                  });
+                }"""
+            )
+            used_indices: set[int] = set()
+            for req in wanted:
+                req_low = req.lower()
+                hit_row = None
+                # Match by exact email first, then email substring, then name substring
+                for r in rows_data or []:
+                    if r["idx"] in used_indices:
+                        continue
+                    if (r.get("email") or "").strip().lower() == req_low:
+                        hit_row = r
+                        break
+                if hit_row is None:
+                    for r in rows_data or []:
+                        if r["idx"] in used_indices:
+                            continue
+                        if req_low in (r.get("email") or "").lower() or req_low in (r.get("name") or "").lower():
+                            hit_row = r
+                            break
+                if hit_row is not None:
+                    used_indices.add(hit_row["idx"])
+                    cb = page.locator("#ServiceRecipient tbody tr").nth(hit_row["idx"]).locator('input[type="checkbox"]').first
+                    if cb.is_visible(timeout=2_000):
+                        if not cb.is_checked():
+                            cb.click()
+                            page.wait_for_timeout(350)
+                        selected.append({"name": hit_row.get("name", ""), "email": hit_row.get("email", "")})
+                else:
+                    unmatched.append(req)
+
+            progress["selected_eservice_recipients"] = selected
+            if unmatched:
+                progress["unmatched_eservice_recipients"] = unmatched
+                progress["wizard_warnings"].append(
+                    f"Some requested eService recipients were not found in One Legal's Service List: {', '.join(unmatched)}. "
+                    "Add them manually on /OrderEService ('ADD NEW RECORD') before submitting."
+                )
+
+            if selected:
+                cont = page.locator('#order-e-service-continue, #Continue, button:has-text("CONTINUE")').first
+                if cont.is_visible(timeout=3_000) and not cont.is_disabled():
+                    cont.click()
+                    page.wait_for_load_state("networkidle", timeout=30_000)
+                    page.wait_for_timeout(800)
+            else:
+                progress["wizard_warnings"].append(
+                    "No eService recipients were matched/selected on /OrderEService; staying on /OrderEService before SAVE DRAFT."
+                )
+            progress["steps_completed"].append("OrderEService")
+
+        def _drive(page: Any, prof: Any) -> dict[str, Any]:
+            progress: dict[str, Any] = {
+                "steps_completed": [],
+                "uploaded_documents": [],
+                "filer_info_parties": [],
+                "consent_to_eservice_verified": None,
+                "selected_eservice_recipients": [],
+                "unmatched_eservice_recipients": [],
+                "wizard_warnings": [],
+            }
             start_url = (
                 f"/CasePortfolio/StartFilingOrder/{case_portfolio_id}"
                 if case_portfolio_id
                 else "/CreateOrder/Filing"
             )
-            self._select_court_and_case(
+            sel_info = self._select_court_and_case(
                 page,
                 start_url=start_url,
                 case_portfolio_id=case_portfolio_id,
@@ -985,33 +1773,42 @@ class OneLegalOrderWizard:
                 case_number=case_number,
                 filing_type="CaseInitiation" if case_initiation else "SubsequentFiling",
             )
-            if matter_billing_code:
-                el = page.locator('input[name="ClientBillingCode"], #ClientBillingCode').first
-                if el.is_visible(timeout=2_500):
-                    el.fill(matter_billing_code)
-            if eff_clerk_message:
-                el = page.locator('textarea[name*="Clerk" i], textarea[maxlength="255"]').first
-                if el.is_visible(timeout=1_500):
-                    el.fill(eff_clerk_message[:CLERK_MESSAGE_MAX_CHARS])
-            _apply_party_exemption(page)
-            if include_courtesy_copy:
-                cb = page.locator('input[name="CourtesyCopy.IncludeCourtesyCopy"], #IncludeCourtesyCopy').first
-                if cb.is_visible(timeout=1_500) and not cb.is_checked():
-                    cb.check()
-                if courtesy_copy_instructions:
-                    ins = page.locator('textarea[name="CourtesyCopy.Instructions"]').first
-                    if ins.is_visible(timeout=1_500):
-                        ins.fill(courtesy_copy_instructions)
-            if filing_items and "/JtiOrderDocuments" in page.url:
-                _stage_filing_items(page)
+            progress["case_selection"] = sel_info
+            if "/createorder/filing" in page.url.lower():
+                raise RuntimeError(
+                    f"Could not advance past /CreateOrder/Filing for case_number={case_number!r} "
+                    f"(court={court!r}). Check that the case appears in Recent Cases or pass `case_portfolio_id`."
+                )
 
+            # Step 1: /JtiOrderInfo (Matter/Billing, Clerk Message, Assignment Type -> CONTINUE)
+            _fill_jti_order_info(page, progress)
+
+            # Step 2: /JtiOrderDocuments (Complaint, DocumentType, Filing Party, Plupload -> CONTINUE)
+            _stage_jti_documents(page, prof, progress)
+
+            # Step 3: /JtiOrderFilerInfo (Verify/set Consent to eService: Yes & preserve/apply Fee Waiver -> CONTINUE)
+            _handle_jti_filer_info(page, progress)
+
+            # Step 4: /OrderEService (Select requested eService recipients -> CONTINUE)
+            _handle_jti_eservice(page, progress)
+
+            # Step 5: /JtiOrderReview -> SAVE DRAFT or SUBMIT
             res = self._save_draft_or_submit(
                 page,
                 eff_mode=eff_mode,
                 order_label="filing",
                 policy=policy,
+                extra_meta={
+                    "steps_completed": progress["steps_completed"],
+                    "case_selection": progress["case_selection"],
+                    "uploaded_documents": progress["uploaded_documents"],
+                    "filer_info_parties": progress["filer_info_parties"],
+                    "consent_to_eservice_verified": progress["consent_to_eservice_verified"],
+                    "selected_eservice_recipients": progress["selected_eservice_recipients"],
+                    "unmatched_eservice_recipients": progress["unmatched_eservice_recipients"],
+                },
             )
-            res["warnings"] = all_warnings
+            res["warnings"] = list(all_warnings) + list(progress["wizard_warnings"])
             res["fee_guidance"] = fee_guidance
             res["plan"] = plan
             return res
