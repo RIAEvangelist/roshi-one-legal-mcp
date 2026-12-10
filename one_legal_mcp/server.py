@@ -809,6 +809,7 @@ def create_filing_order(
     max_document_mb: int = 25,
     max_order_mb: int = 35,
     account: str = "",
+    draft_id: str = "",
     mode: str = "dry_run",
     dry_run: bool = True,
     confirm_submit: bool = False,
@@ -827,6 +828,7 @@ def create_filing_order(
     _, _, _, _, wizard = _stores()
     return wizard.create_filing_order(
         account=account or None,
+        draft_id=draft_id,
         mode=mode,
         dry_run=dry_run,
         confirm_submit=confirm_submit,
@@ -873,6 +875,109 @@ def create_filing_order(
 
 
 @mcp.tool()
+def update_draft(
+    draft_id: str,
+    documents_action: str = "auto",
+    remove_documents: list[str] | None = None,
+    documents: list[str] | None = None,
+    filings: list[dict[str, Any]] | None = None,
+    document_type: str = "",
+    lead_document_path: str = "",
+    lead_document_description: str = "",
+    document_security: str = "Public",
+    attachment_paths: list[str] | None = None,
+    optional_services: list[dict[str, Any]] | None = None,
+    assignment_type: str | None = None,
+    matter_billing_code: str | None = None,
+    clerk_message: str | None = None,
+    include_courtesy_copy: bool | None = None,
+    courtesy_copy_instructions: str | None = None,
+    eservice_recipients: list[str] | None = None,
+    eservice_action: str = "replace",
+    complaint: str = "",
+    filing_party_name: str = "",
+    consent_to_eservice: bool | None = True,
+    use_fee_waiver: bool | None = None,
+    fee_mode: str | None = None,
+    exemption_type: str = "",
+    fee_exemption_basis: str = "",
+    fee_waiver_granted_date: str = "",
+    judgment_entered_date: str = "",
+    estimated_fee_usd: float | None = None,
+    max_document_mb: int = 25,
+    max_order_mb: int = 35,
+    account: str = "",
+    mode: str = "dry_run",
+    dry_run: bool = True,
+    confirm_submit: bool = False,
+    headless: bool = False,
+) -> dict[str, Any]:
+    """Inspect (`mode='inspect'`), modify in place (`mode='save_draft', dry_run=False`), preview (`mode='dry_run'`), or submit (`mode='submit', dry_run=False, confirm_submit=True`) an existing saved One Legal draft WITHOUT creating duplicate drafts.
+
+    Restores `/Drafts/Restore/{draft_id}`, preserves any unspecified Order Info, Documents, Filer Info,
+    Fee Waiver, and eService recipients, enforces `Consent to eService: Yes` by default, and saves back
+    to the exact same `draft_id` (`POST /SaveAsDraft/Post`). Supports replacing PDFs (`documents_action='replace_all'`),
+    appending PDFs (`documents_action='add'`), removing specific documents (`remove_documents=[...]`),
+    editing Clerk Message / Billing Code / Assignment Type, and replacing/adding/removing eService recipients.
+    """
+    _, _, _, _, wizard = _stores()
+    return wizard.update_draft(
+        draft_id=draft_id,
+        account=account or None,
+        mode=mode,
+        dry_run=dry_run,
+        confirm_submit=confirm_submit,
+        documents_action=documents_action,
+        remove_documents=remove_documents,
+        documents=documents,
+        filings=filings,
+        document_type=document_type,
+        lead_document_path=lead_document_path,
+        lead_document_description=lead_document_description,
+        document_security=document_security,
+        attachment_paths=attachment_paths,
+        optional_services=optional_services,
+        assignment_type=assignment_type,
+        matter_billing_code=matter_billing_code,
+        clerk_message=clerk_message,
+        include_courtesy_copy=include_courtesy_copy,
+        courtesy_copy_instructions=courtesy_copy_instructions,
+        eservice_recipients=eservice_recipients,
+        eservice_action=eservice_action,
+        complaint=complaint,
+        filing_party_name=filing_party_name,
+        consent_to_eservice=consent_to_eservice,
+        use_fee_waiver=use_fee_waiver,
+        fee_mode=fee_mode,
+        exemption_type=exemption_type,
+        fee_exemption_basis=fee_exemption_basis,
+        fee_waiver_granted_date=fee_waiver_granted_date,
+        judgment_entered_date=judgment_entered_date,
+        estimated_fee_usd=estimated_fee_usd,
+        max_document_mb=max_document_mb,
+        max_order_mb=max_order_mb,
+        headless=headless,
+    )
+
+
+@mcp.tool()
+def delete_draft(
+    draft_id: str,
+    account: str = "",
+    dry_run: bool = True,
+    confirm_delete: bool = False,
+) -> dict[str, Any]:
+    """Preview (`dry_run=True`) or permanently remove (`dry_run=False, confirm_delete=True`) an existing saved One Legal draft via `POST /Drafts/RemoveDraft/{draft_id}`."""
+    _, _, _, _, wizard = _stores()
+    return wizard.delete_draft(
+        draft_id=draft_id,
+        account=account or None,
+        dry_run=dry_run,
+        confirm_delete=confirm_delete,
+    )
+
+
+@mcp.tool()
 def create_eservice_order(
     documents: list[str],
     recipients: list[dict[str, str]],
@@ -881,6 +986,7 @@ def create_eservice_order(
     matter_billing_code: str = "",
     instructions: str = "",
     account: str = "",
+    draft_id: str = "",
     mode: str = "dry_run",
     dry_run: bool = True,
     confirm_submit: bool = False,
@@ -918,6 +1024,7 @@ def create_courtesy_copy_order(
     matter_billing_code: str = "",
     instructions: str = "",
     account: str = "",
+    draft_id: str = "",
     mode: str = "dry_run",
     dry_run: bool = True,
     confirm_submit: bool = False,
@@ -960,6 +1067,7 @@ def create_service_of_process_order(
     matter_billing_code: str = "",
     instructions: str = "",
     account: str = "",
+    draft_id: str = "",
     mode: str = "dry_run",
     dry_run: bool = True,
     confirm_submit: bool = False,
@@ -1000,6 +1108,7 @@ def refile_rejected_order(
     judgment_entered_date: str = "",
     use_fee_waiver: bool = False,
     account: str = "",
+    draft_id: str = "",
     mode: str = "dry_run",
     dry_run: bool = True,
     confirm_submit: bool = False,

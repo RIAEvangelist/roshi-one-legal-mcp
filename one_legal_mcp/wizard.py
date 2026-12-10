@@ -41,6 +41,9 @@ from .config import (
 from .policy import OneLegalPolicy, PolicyStore, PolicyViolationError
 
 VALID_MODES = ("dry_run", "save_draft", "submit")
+VALID_DRAFT_MODES = ("dry_run", "inspect", "save_draft", "submit")
+VALID_DOCUMENTS_ACTIONS = ("auto", "keep", "replace_all", "add", "remove_only")
+VALID_ESERVICE_ACTIONS = ("replace", "add", "remove")
 VALID_FEE_MODES = (
     "standard",
     "waiver_existing",
@@ -492,6 +495,54 @@ def _extract_estimated_fee_usd(body_text: str) -> float | None:
     return None
 
 
+def _resolve_documents_action(
+    documents_action: str,
+    *,
+    has_new_docs: bool,
+    has_remove_docs: bool,
+) -> str:
+    """Resolve `documents_action` (`auto`/`keep`/`replace_all`/`add`/`remove_only`) cleanly."""
+    act = (documents_action or "auto").strip().lower()
+    if act not in VALID_DOCUMENTS_ACTIONS:
+        raise ValueError(
+            f"Invalid documents_action {documents_action!r}. "
+            f"Expected one of: {', '.join(VALID_DOCUMENTS_ACTIONS)}"
+        )
+    if act != "auto":
+        return act
+    if has_remove_docs and not has_new_docs:
+        return "remove_only"
+    if has_remove_docs and has_new_docs:
+        return "add"
+    if has_new_docs:
+        return "replace_all"
+    return "keep"
+
+
+def _match_draft_document(row: dict[str, Any], selector: str) -> bool:
+    """Match an existing `#DocumentsGrid` row by `DocumentId`, filename, `DocumentTitle`, or `DocumentTypeName`."""
+    q = (selector or "").strip().lower()
+    if not q:
+        return False
+    doc_id = str(row.get("DocumentId") or "").strip().lower()
+    if doc_id and (q == doc_id or doc_id.startswith(q)):
+        return True
+    for key in ("CustomerFileName", "DocumentTitle", "DocumentTypeName", "Description"):
+        val = str(row.get(key) or "").strip().lower()
+        if val and q in val:
+            return True
+    return False
+
+
+def _goto_safe(page: Any, url: str, *, timeout_ms: int = 45_000, settle_ms: int = 8_000) -> None:
+    """Navigate with `domcontentloaded` + soft `networkidle` settle so telemetry beacons never cause 45s timeouts."""
+    page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+    try:
+        page.wait_for_load_state("networkidle", timeout=settle_ms)
+    except Exception:
+        page.wait_for_timeout(1_000)
+
+
 def _run_preflight_guardrails(
     *,
     filing_items: list[dict[str, Any]],
@@ -768,7 +819,7 @@ class OneLegalOrderWizard:
     ) -> dict[str, Any]:
         """Navigate into the order wizard via direct portfolio ID, Recent Cases table, Kendo case lookup, or court dropdowns."""
         if case_portfolio_id:
-            page.goto(f"{ONE_LEGAL_ORIGIN}{start_url}", wait_until="networkidle", timeout=45_000)
+            _goto_safe(page, f"{ONE_LEGAL_ORIGIN}{start_url}")
             if "idp.onelegal.com" in page.url.lower():
                 raise RuntimeError("Session expired while launching One Legal wizard. Run `connect_account` first.")
             return {
@@ -777,7 +828,7 @@ class OneLegalOrderWizard:
                 "url": page.url,
             }
 
-        page.goto(f"{ONE_LEGAL_ORIGIN}{start_url}", wait_until="networkidle", timeout=45_000)
+        _goto_safe(page, f"{ONE_LEGAL_ORIGIN}{start_url}")
         if "idp.onelegal.com" in page.url.lower():
             raise RuntimeError("Session expired while launching One Legal wizard. Run `connect_account` first.")
 
@@ -816,10 +867,13 @@ class OneLegalOrderWizard:
                 resolved_pid = m_pid.group(1) if m_pid else ""
                 if href:
                     target_href = href if href.startswith("http") else f"{ONE_LEGAL_ORIGIN}{href}"
-                    page.goto(target_href, wait_until="networkidle", timeout=45_000)
+                    _goto_safe(page, target_href)
                 else:
                     page.locator(f'table tr:has-text("{case_number.strip()}") a:has-text("Start a New Order")').first.click()
-                    page.wait_for_load_state("networkidle", timeout=30_000)
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=15_000)
+                    except Exception:
+                        page.wait_for_timeout(1_200)
                 return {
                     "resolution": "recent_cases_table",
                     "case_portfolio_id": resolved_pid,
@@ -953,6 +1007,7 @@ class OneLegalOrderWizard:
         order_label: str,
         policy: OneLegalPolicy,
         extra_meta: dict[str, Any] | None = None,
+        expected_draft_id: str = "",
     ) -> dict[str, Any]:
         ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d_%H%M%S")
         shot_path = self._audit_dir() / f"{order_label}_{eff_mode}_{ts}.png"
@@ -998,7 +1053,7 @@ class OneLegalOrderWizard:
                         break
                 except Exception:
                     continue
-            draft_id = ""
+            draft_id = (expected_draft_id or "").strip()
             if draft_btn is not None:
                 try:
                     # Capture POST /SaveAsDraft/Post AJAX response directly (One Legal saves in place or redirects to /Drafts)
@@ -1135,6 +1190,7 @@ class OneLegalOrderWizard:
         self,
         *,
         account: str | None = None,
+        draft_id: str = "",
         mode: str = "dry_run",
         dry_run: bool = True,
         confirm_submit: bool = False,
@@ -1180,7 +1236,49 @@ class OneLegalOrderWizard:
         max_order_mb: int = 35,
         headless: bool = False,
     ) -> dict[str, Any]:
-        """Prepare, save as draft, or submit a One Legal multi-document Court Filing (eFiling / Physical / Bundled)."""
+        """Prepare, save as draft, or submit a One Legal multi-document Court Filing (eFiling / Physical / Bundled).
+
+        If `draft_id` is provided, delegates to `update_draft(...)` so the existing saved draft is
+        modified IN PLACE (same `draft_id`, zero duplicate drafts).
+        """
+        if (draft_id or "").strip():
+            return self.update_draft(
+                draft_id=draft_id,
+                account=account,
+                mode=mode,
+                dry_run=dry_run,
+                confirm_submit=confirm_submit,
+                documents_action="auto",
+                documents=documents,
+                filings=filings,
+                document_type=document_type,
+                lead_document_path=lead_document_path,
+                lead_document_description=lead_document_description,
+                document_security=document_security,
+                attachment_paths=attachment_paths,
+                optional_services=optional_services,
+                assignment_type=assignment_type if assignment_type != "efiling_only" or eservice_recipients else None,
+                eservice_recipients=eservice_recipients,
+                eservice_action="replace",
+                include_courtesy_copy=True if include_courtesy_copy else None,
+                courtesy_copy_instructions=courtesy_copy_instructions or None,
+                matter_billing_code=matter_billing_code or None,
+                clerk_message=clerk_message or None,
+                complaint=complaint,
+                filing_party_name=filing_party_name,
+                consent_to_eservice=consent_to_eservice,
+                use_fee_waiver=True if use_fee_waiver else None,
+                fee_mode=fee_mode if fee_mode != "standard" else None,
+                exemption_type=exemption_type,
+                fee_exemption_basis=fee_exemption_basis,
+                fee_waiver_granted_date=fee_waiver_granted_date,
+                judgment_entered_date=judgment_entered_date,
+                estimated_fee_usd=estimated_fee_usd,
+                max_document_mb=max_document_mb,
+                max_order_mb=max_order_mb,
+                headless=headless,
+            )
+
         alias = account or self.store.get_default_alias()
         policy = self.policy_store.load()
         eff_mode = _check_mode_and_policy(
@@ -1819,6 +1917,7 @@ class OneLegalOrderWizard:
         self,
         *,
         account: str | None = None,
+        draft_id: str = "",
         mode: str = "dry_run",
         dry_run: bool = True,
         confirm_submit: bool = False,
@@ -1878,6 +1977,7 @@ class OneLegalOrderWizard:
         self,
         *,
         account: str | None = None,
+        draft_id: str = "",
         mode: str = "dry_run",
         dry_run: bool = True,
         confirm_submit: bool = False,
@@ -1964,6 +2064,7 @@ class OneLegalOrderWizard:
         self,
         *,
         account: str | None = None,
+        draft_id: str = "",
         mode: str = "dry_run",
         dry_run: bool = True,
         confirm_submit: bool = False,
@@ -2053,6 +2154,7 @@ class OneLegalOrderWizard:
         *,
         order_id: str,
         account: str | None = None,
+        draft_id: str = "",
         mode: str = "dry_run",
         dry_run: bool = True,
         confirm_submit: bool = False,
@@ -2163,6 +2265,914 @@ class OneLegalOrderWizard:
                     pass
             res = self._save_draft_or_submit(page, eff_mode=eff_mode, order_label=f"refile_{order_id}", policy=policy)
             res["warnings"] = all_warnings
+            res["fee_guidance"] = fee_guidance
+            res["plan"] = plan
+            return res
+
+        return self._run_serialized_browser(alias, _drive, headless=headless)
+
+    def delete_draft(
+        self,
+        *,
+        draft_id: str,
+        account: str | None = None,
+        dry_run: bool = True,
+        confirm_delete: bool = False,
+    ) -> dict[str, Any]:
+        """Preview or permanently remove an existing saved One Legal draft via `POST /Drafts/RemoveDraft/{draft_id}`."""
+        from .client import OneLegalClient
+
+        did = (draft_id or "").strip()
+        if not did or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", did):
+            raise ValueError(f"Invalid One Legal draft_id {draft_id!r}.")
+        alias = account or self.store.get_default_alias()
+        policy = self.policy_store.load()
+        policy.assert_allowed(account=alias)
+
+        draft_rec: dict[str, Any] | None = None
+        if not dry_run or confirm_delete:
+            with OneLegalClient(store=self.store, alias=alias) as client:
+                draft_rec = client.find_draft(did)
+                if draft_rec is None:
+                    raise RuntimeError(f"Saved draft {did!r} was not found in One Legal /Drafts.")
+                policy.assert_allowed(
+                    account=alias,
+                    case_number=str(draft_rec.get("CaseNumber") or ""),
+                    matter_number=str(draft_rec.get("ClientBillingCode") or ""),
+                )
+                if dry_run or not confirm_delete:
+                    return {
+                        "status": "dry_run_validated",
+                        "action": "delete_draft",
+                        "draft_id": did,
+                        "draft": draft_rec,
+                        "note": "Pass dry_run=False and confirm_delete=True to remove this saved draft permanently.",
+                    }
+                rem = client.remove_draft(did)
+                return {
+                    "status": "draft_deleted" if rem.get("status") == "removed" else "error",
+                    "draft_id": did,
+                    "http_status": rem.get("http_status"),
+                    "deleted_draft": draft_rec,
+                }
+
+        return {
+            "status": "dry_run_validated",
+            "action": "delete_draft",
+            "account": alias,
+            "draft_id": did,
+            "note": "Pass dry_run=False and confirm_delete=True to remove this saved draft permanently.",
+        }
+
+    def update_draft(
+        self,
+        *,
+        draft_id: str,
+        account: str | None = None,
+        mode: str = "dry_run",
+        dry_run: bool = True,
+        confirm_submit: bool = False,
+        # Document mutations (None / "auto" preserves existing documents when no new docs/removals given)
+        documents_action: str = "auto",
+        remove_documents: list[str] | None = None,
+        documents: list[str] | None = None,
+        filings: list[dict[str, Any]] | None = None,
+        document_type: str = "",
+        lead_document_path: str = "",
+        lead_document_description: str = "",
+        document_security: str = "Public",
+        attachment_paths: list[str] | None = None,
+        optional_services: list[dict[str, Any]] | None = None,
+        # Order Info overrides (`None` = preserve whatever is currently saved in the draft!)
+        assignment_type: str | None = None,
+        matter_billing_code: str | None = None,
+        clerk_message: str | None = None,
+        include_courtesy_copy: bool | None = None,
+        courtesy_copy_instructions: str | None = None,
+        # eService Recipient overrides (`None` = preserve currently checked recipients on the draft!)
+        eservice_recipients: list[str] | None = None,
+        eservice_action: str = "replace",
+        # Filer Info / Fee Waiver / Consent to eService (`consent_to_eservice=True` default per eFiling invariants)
+        complaint: str = "",
+        filing_party_name: str = "",
+        consent_to_eservice: bool | None = True,
+        use_fee_waiver: bool | None = None,
+        fee_mode: str | None = None,
+        exemption_type: str = "",
+        fee_exemption_basis: str = "",
+        fee_waiver_granted_date: str = "",
+        judgment_entered_date: str = "",
+        estimated_fee_usd: float | None = None,
+        max_document_mb: int = 25,
+        max_order_mb: int = 35,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Inspect, modify in place, or submit an existing saved One Legal draft WITHOUT creating duplicate drafts.
+
+        Restores `GET /Drafts/Restore/{draft_id}` into the serialized Playwright wizard session,
+        applies only the requested overrides (leaving unspecified Order Info, Documents, Filer Info,
+        and eService recipients intact), verifies `Consent to eService: Yes` and Fee Waiver
+        preservation on `/JtiOrderFilerInfo`, and saves back to the EXACT SAME `draft_id` via
+        `POST /SaveAsDraft/Post` (or inspects read-only with `mode='inspect'`).
+        """
+        did = (draft_id or "").strip()
+        if not did or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", did):
+            raise ValueError(f"Invalid One Legal draft_id {draft_id!r}. Call `list_drafts()` to inspect saved draft IDs.")
+
+        raw_mode = (mode or "dry_run").strip().lower()
+        if raw_mode not in VALID_DRAFT_MODES:
+            raise ValueError(f"Invalid mode {mode!r}. Expected one of: {', '.join(VALID_DRAFT_MODES)}")
+        eff_mode = "inspect" if raw_mode == "inspect" else ("dry_run" if dry_run else raw_mode)
+
+        es_act = (eservice_action or "replace").strip().lower()
+        if es_act not in VALID_ESERVICE_ACTIONS:
+            raise ValueError(
+                f"Invalid eservice_action {eservice_action!r}. Expected one of: {', '.join(VALID_ESERVICE_ACTIONS)}"
+            )
+
+        alias = account or self.store.get_default_alias()
+        policy = self.policy_store.load()
+        policy.assert_allowed(
+            account=alias,
+            matter_number=matter_billing_code or "",
+        )
+        if eff_mode == "submit":
+            if not confirm_submit:
+                raise PolicyViolationError(
+                    "Refusing live One Legal submission without `confirm_submit=True` and `dry_run=False`. "
+                    "Use `mode='save_draft'` to update the saved draft safely first."
+                )
+            policy.assert_can_submit(estimated_fee_usd=estimated_fee_usd)
+
+        # Fee mode resolution (`None` preserves existing fee waiver / exemption on the draft)
+        fee_override_explicit = (fee_mode is not None) or (use_fee_waiver is not None) or bool(exemption_type)
+        eff_fee_mode_in = fee_mode or "standard"
+        eff_use_waiver = bool(use_fee_waiver) if use_fee_waiver is not None else False
+        fee_mode_l, party_exemption = _resolve_party_fee_exemption(
+            fee_mode=eff_fee_mode_in,
+            exemption_type=exemption_type,
+            fee_exemption_basis=fee_exemption_basis,
+            use_fee_waiver=eff_use_waiver,
+            filing_party_name=filing_party_name,
+        )
+
+        eff_clerk_message: str | None = None
+        if clerk_message is not None:
+            if clerk_message == "":
+                eff_clerk_message = ""
+            else:
+                eff_clerk_message = _compose_clerk_message(
+                    clerk_message,
+                    fee_mode=fee_mode_l if fee_override_explicit else "standard",
+                    exemption_type=party_exemption["exemption_type"] if fee_override_explicit else "",
+                    fee_exemption_basis=fee_exemption_basis,
+                    fee_waiver_granted_date=fee_waiver_granted_date,
+                )
+
+        filing_items = _normalize_filing_items(
+            filings=filings,
+            documents=documents,
+            document_type=document_type,
+            lead_document_path=lead_document_path,
+            lead_document_description=lead_document_description,
+            document_security=document_security,
+            attachment_paths=attachment_paths,
+            optional_services=optional_services,
+            comments_to_court=eff_clerk_message or "",
+        )
+        rem_selectors = [str(x).strip() for x in (remove_documents or []) if str(x).strip()]
+        eff_docs_action = _resolve_documents_action(
+            documents_action,
+            has_new_docs=bool(filing_items),
+            has_remove_docs=bool(rem_selectors),
+        )
+
+        all_paths: list[str] = []
+        for item in filing_items:
+            if item.get("lead_document_path"):
+                all_paths.append(item["lead_document_path"])
+            for att in item.get("attachments") or []:
+                all_paths.append(att["path"])
+        max_doc_b = max(1, int(max_document_mb)) * 1024 * 1024
+        max_ord_b = max(max_doc_b, int(max_order_mb) * 1024 * 1024)
+        file_report = (
+            _validate_local_files_report(all_paths, max_document_bytes=max_doc_b, max_order_bytes=max_ord_b)
+            if all_paths
+            else {"files": [], "total_bytes": 0, "warnings": []}
+        )
+        guard_warnings, fee_guidance = (
+            _run_preflight_guardrails(
+                filing_items=filing_items,
+                fee_mode=fee_mode_l if fee_override_explicit else "standard",
+                exemption_type=party_exemption["exemption_type"] if fee_override_explicit else "",
+                assignment_type=assignment_type or "efiling_only",
+                include_courtesy_copy=bool(include_courtesy_copy),
+                case_initiation=False,
+                fee_waiver_granted_date=fee_waiver_granted_date,
+                judgment_entered_date=judgment_entered_date,
+            )
+            if filing_items or fee_override_explicit
+            else ([], [])
+        )
+        all_warnings = list(file_report["warnings"]) + guard_warnings
+
+        plan: dict[str, Any] = {
+            "order_pipeline": f"Update Saved Draft In Place (/Drafts/Restore/{did} -> /SaveAsDraft/Post)",
+            "account": alias,
+            "draft_id": did,
+            "mode": eff_mode,
+            "documents_action": eff_docs_action,
+            "remove_documents": rem_selectors,
+            "new_filings": filing_items,
+            "new_documents": file_report["files"],
+            "total_new_document_bytes": file_report["total_bytes"],
+            "order_info_overrides": {
+                "assignment_type": assignment_type,
+                "matter_billing_code": matter_billing_code,
+                "clerk_message": eff_clerk_message,
+                "include_courtesy_copy": include_courtesy_copy,
+                "courtesy_copy_instructions": courtesy_copy_instructions,
+            },
+            "eservice_overrides": {
+                "eservice_recipients": eservice_recipients,
+                "eservice_action": es_act,
+            },
+            "filer_info_overrides": {
+                "consent_to_eservice": consent_to_eservice,
+                "fee_mode": fee_mode_l if fee_override_explicit else None,
+                "exemption_type": party_exemption["exemption_type"] if fee_override_explicit else None,
+            },
+            "warnings": all_warnings,
+            "fee_guidance": fee_guidance,
+        }
+        if eff_mode == "dry_run":
+            return {
+                "status": "dry_run_validated",
+                "ready": True,
+                "draft_id": did,
+                "warnings": all_warnings,
+                "fee_guidance": fee_guidance,
+                "plan": plan,
+                "next_step": (
+                    f"Call update_draft(draft_id='{did}', mode='inspect') to read live contents, or "
+                    f"mode='save_draft', dry_run=False to update this exact draft in place (zero duplicate drafts, $0 charged)."
+                ),
+            }
+
+        def _wait_kendo_dd(page: Any, selector: str, timeout_ms: int = 12_000) -> list[dict[str, Any]]:
+            deadline = dt.datetime.now(dt.timezone.utc) + dt.timedelta(milliseconds=timeout_ms)
+            while dt.datetime.now(dt.timezone.utc) < deadline:
+                items = page.evaluate(
+                    """(sel) => {
+                      if (!window.jQuery) return [];
+                      const dd = jQuery(sel).data('kendoDropDownList');
+                      if (!dd || !dd.dataSource) return [];
+                      const arr = dd.dataSource.data().toJSON();
+                      return Array.isArray(arr) ? arr : [];
+                    }""",
+                    selector,
+                )
+                if items:
+                    return list(items)
+                page.wait_for_timeout(300)
+            return []
+
+        def _set_kendo_dd(page: Any, selector: str, value: str) -> dict[str, Any]:
+            return page.evaluate(
+                """([sel, val]) => {
+                  const dd = jQuery(sel).data('kendoDropDownList');
+                  if (!dd) return {ok: false};
+                  dd.value(String(val));
+                  dd.trigger('change');
+                  return {ok: true, value: dd.value(), text: dd.text()};
+                }""",
+                [selector, value],
+            )
+
+        def _read_docs_grid(page: Any) -> list[dict[str, Any]]:
+            return list(
+                page.evaluate(
+                    """() => {
+                      if (!window.jQuery) return [];
+                      const grid = jQuery('#DocumentsGrid').data('kendoGrid');
+                      if (!grid || !grid.dataSource) return [];
+                      return grid.dataSource.data().toJSON().map(r => ({
+                        DocumentId: r.DocumentId || '',
+                        DocumentLabel: r.DocumentLabel || '',
+                        DocumentType: r.DocumentType || '',
+                        DocumentTypeName: r.DocumentTypeName || '',
+                        DocumentTitle: r.DocumentTitle || '',
+                        Description: r.Description || '',
+                        CustomerFileName: r.CustomerFileName || '',
+                        PageCount: r.PageCount || 0,
+                        FileSizeDisplay: r.FileSizeDisplay || '',
+                        ComplaintId: r.ComplaintId || '',
+                      }));
+                    }"""
+                )
+                or []
+            )
+
+        def _drive(page: Any, prof: Any) -> dict[str, Any]:
+            progress: dict[str, Any] = {
+                "steps_completed": [],
+                "order_info_before": {},
+                "order_info_after": {},
+                "documents_before": [],
+                "documents_removed": [],
+                "documents_added": [],
+                "documents_after": [],
+                "filer_info_parties": [],
+                "consent_to_eservice_verified": None,
+                "eservice_recipients_before": [],
+                "selected_eservice_recipients": [],
+                "unmatched_eservice_recipients": [],
+                "wizard_warnings": [],
+            }
+
+            # 1. Restore the exact saved draft into the live ASP.NET wizard session
+            _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/Drafts/Restore/{did}")
+            if "idp.onelegal.com" in page.url.lower():
+                raise RuntimeError("Session expired while restoring One Legal draft. Run `connect_account` first.")
+            if "/drafts" in page.url.lower() and "/restore/" not in page.url.lower():
+                raise RuntimeError(
+                    f"One Legal redirected back to {page.url} instead of restoring draft {did!r}. "
+                    "Verify the draft still exists via `list_drafts()`."
+                )
+
+            # 2. /JtiOrderInfo — read current state & apply only explicit overrides
+            if "/jtiorderinfo" not in page.url.lower():
+                _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/JtiOrderInfo")
+            oi_before = page.evaluate(
+                """() => {
+                  const billing = (document.querySelector('#ClientBillingCode') || {}).value || '';
+                  const instr = (document.querySelector('#Instructions') || {}).value || '';
+                  const checkedRadio = document.querySelector('input[name="AssignmentType"]:checked');
+                  const assignId = checkedRadio ? checkedRadio.id : '';
+                  const assignVal = checkedRadio ? checkedRadio.value : '';
+                  const caseTxt = (document.querySelector('.caseInfo, #CaseInfo') || document.body).innerText || '';
+                  const mCase = caseTxt.match(/Case\\s*Number\\s*:?\\s*([A-Z0-9-]+)/i);
+                  return {
+                    matter_billing_code: billing,
+                    clerk_message: instr,
+                    assignment_type_id: assignId,
+                    assignment_type_value: assignVal,
+                    case_number: mCase ? mCase[1] : '',
+                  };
+                }"""
+            ) or {}
+            progress["order_info_before"] = oi_before
+            policy.assert_allowed(
+                account=alias,
+                case_number=str(oi_before.get("case_number") or ""),
+                matter_number=str(matter_billing_code if matter_billing_code is not None else oi_before.get("matter_billing_code") or ""),
+            )
+
+            if eff_mode != "inspect":
+                target_assign: str | None = None
+                if assignment_type is not None:
+                    target_assign = _normalize_assignment_type(
+                        assignment_type, has_eservice_recipients=bool(eservice_recipients)
+                    )
+                elif eservice_recipients and es_act in ("replace", "add") and oi_before.get("assignment_type_id") == "efiling_only":
+                    target_assign = "efiling_eservice"
+
+                if target_assign is not None:
+                    rb = page.locator(
+                        {
+                            "efiling_eservice": "#efiling_eservice",
+                            "efiling_serve": "#efiling_serve",
+                            "efiling_only": "#efiling_only",
+                        }[target_assign]
+                    ).first
+                    if rb.is_visible(timeout=2_500):
+                        rb.check()
+                        page.wait_for_timeout(250)
+
+                if matter_billing_code is not None:
+                    el = page.locator('#ClientBillingCode, input[name="ClientBillingCode"]').first
+                    if el.is_visible(timeout=2_500):
+                        el.fill(matter_billing_code)
+
+                if eff_clerk_message is not None:
+                    el = page.locator('#Instructions, textarea[name="Instructions"]').first
+                    if el.is_visible(timeout=2_000):
+                        el.fill(eff_clerk_message[:CLERK_MESSAGE_MAX_CHARS])
+
+                if include_courtesy_copy is True:
+                    ccd_btn = page.locator("#CCDSubBtn").first
+                    try:
+                        if ccd_btn.is_visible(timeout=1_000):
+                            ccd_btn.click()
+                            page.wait_for_timeout(500)
+                    except Exception:
+                        pass
+                    cb = page.locator('input[name="CourtesyCopy.IncludeCourtesyCopy"], #IncludeCourtesyCopy').first
+                    try:
+                        if cb.is_visible(timeout=1_500) and not cb.is_checked():
+                            cb.check()
+                        if courtesy_copy_instructions:
+                            ins = page.locator('textarea[name="CourtesyCopy.Instructions"]').first
+                            if ins.is_visible(timeout=1_500):
+                                ins.fill(courtesy_copy_instructions)
+                    except Exception:
+                        pass
+
+                oi_after = page.evaluate(
+                    """() => {
+                      const checkedRadio = document.querySelector('input[name="AssignmentType"]:checked');
+                      return {
+                        matter_billing_code: (document.querySelector('#ClientBillingCode') || {}).value || '',
+                        clerk_message: (document.querySelector('#Instructions') || {}).value || '',
+                        assignment_type_id: checkedRadio ? checkedRadio.id : '',
+                        assignment_type_value: checkedRadio ? checkedRadio.value : '',
+                      };
+                    }"""
+                ) or {}
+                progress["order_info_after"] = oi_after
+
+                cont = page.locator('#Continue, input[type="submit"][value="CONTINUE"], button:has-text("CONTINUE")').first
+                if cont.is_visible(timeout=4_000) and not cont.is_disabled():
+                    cont.click()
+                    try:
+                        page.wait_for_url("**/JtiOrderDocuments**", timeout=25_000)
+                    except Exception:
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=15_000)
+                        except Exception:
+                            pass
+                    page.wait_for_timeout(800)
+            else:
+                progress["order_info_after"] = oi_before
+                _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/JtiOrderDocuments")
+            progress["steps_completed"].append("JtiOrderInfo")
+
+            # 3. /JtiOrderDocuments — read existing rows, remove/replace/add as requested!
+            if "/jtiorderdocuments" in page.url.lower():
+                docs_before = _read_docs_grid(page)
+                progress["documents_before"] = docs_before
+
+                if eff_mode != "inspect":
+                    to_remove: list[dict[str, Any]] = []
+                    if eff_docs_action == "replace_all":
+                        to_remove = list(docs_before)
+                    elif rem_selectors:
+                        for row in docs_before:
+                            if any(_match_draft_document(row, sel) for sel in rem_selectors):
+                                to_remove.append(row)
+
+                    if to_remove:
+                        for row in to_remove:
+                            doc_guid = str(row.get("DocumentId") or "").strip()
+                            if not doc_guid:
+                                continue
+                            rm_status = page.evaluate(
+                                """async (guid) => {
+                                  const r = await fetch('/JtiOrderDocuments/RemoveDocumentItem/' + encodeURIComponent(guid), {
+                                    method: 'POST',
+                                    credentials: 'same-origin'
+                                  });
+                                  return r.status;
+                                }""",
+                                doc_guid,
+                            )
+                            if 200 <= int(rm_status or 0) < 300:
+                                progress["documents_removed"].append(
+                                    {
+                                        "DocumentId": doc_guid,
+                                        "DocumentTitle": row.get("DocumentTitle", ""),
+                                        "CustomerFileName": row.get("CustomerFileName", ""),
+                                    }
+                                )
+                        _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/JtiOrderDocuments")
+                        page.wait_for_timeout(800)
+
+                    # Upload any new / replacement filings cleanly
+                    if filing_items and eff_docs_action in ("replace_all", "add"):
+                        acct_name = (
+                            getattr(prof, "contact_name", "")
+                            or getattr(prof, "customer_name", "")
+                            or getattr(prof, "display_name", "")
+                            or ""
+                        ).strip()
+                        # Preserve existing complaint/doc_type from removed row if caller omitted them on replace!
+                        fallback_comp_id = str((to_remove[0] if to_remove else (docs_before[0] if docs_before else {})).get("ComplaintId") or "")
+                        fallback_doc_type = str((to_remove[0] if to_remove else {}).get("DocumentTypeName") or "")
+
+                        for idx, item in enumerate(filing_items):
+                            if page.locator("#addDocument").is_visible(timeout=800) and not page.locator("#formDocument").is_visible(timeout=400):
+                                page.locator("#addDocument").first.click()
+                                page.wait_for_timeout(1_200)
+                                try:
+                                    page.wait_for_load_state("networkidle", timeout=10_000)
+                                except Exception:
+                                    pass
+
+                            comp_hint = (item.get("complaint") or complaint or fallback_comp_id or "").strip()
+                            comp_items = _wait_kendo_dd(page, "#ComplaintId", timeout_ms=10_000)
+                            matched_comp = _pick_complaint_item(comp_items, comp_hint) if comp_items else None
+                            if matched_comp is not None:
+                                _set_kendo_dd(page, "#ComplaintId", str(matched_comp.get("Value") or ""))
+                                page.wait_for_timeout(1_200)
+
+                            doc_type_req = (item.get("document_type") or document_type or fallback_doc_type or "").strip()
+                            if not doc_type_req:
+                                raise ValueError(
+                                    f"Replacement/added document #{item['index']} ({Path(item['lead_document_path']).name}) "
+                                    "is missing `document_type`."
+                                )
+                            dt_items = _wait_kendo_dd(page, "#DocumentType", timeout_ms=12_000)
+                            matched_dt = _match_kendo_item(dt_items, doc_type_req)
+                            if matched_dt is None:
+                                sample_types = [str(x.get("Text") or "").strip() for x in dt_items[:8] if x.get("Text")]
+                                raise ValueError(
+                                    f"DocumentType {doc_type_req!r} not found in court catalog "
+                                    f"({len(dt_items)} types; e.g. {', '.join(sample_types[:6])})."
+                                )
+                            _set_kendo_dd(page, "#DocumentType", str(matched_dt.get("Value") or ""))
+                            page.wait_for_timeout(1_500)
+                            try:
+                                page.wait_for_load_state("networkidle", timeout=10_000)
+                            except Exception:
+                                pass
+
+                            if item.get("description_explicit") and item.get("document_description"):
+                                desc_in = page.locator("#Description").first
+                                try:
+                                    if desc_in.is_visible(timeout=1_500) and not desc_in.is_disabled():
+                                        desc_val = str(item["document_description"]).strip()
+                                        dt_label = str(matched_dt.get("Text") or "").strip()
+                                        if desc_val.lower() != dt_label.lower():
+                                            desc_in.fill(desc_val[:250])
+                                except Exception:
+                                    pass
+
+                            # Wait for async Filing Party grid & select party
+                            party_hint = (item.get("filing_party_name") or filing_party_name or "").strip()
+                            selected_party_label = ""
+                            party_grids: list[dict[str, Any]] = []
+                            pg_deadline = dt.datetime.now(dt.timezone.utc) + dt.timedelta(milliseconds=10_000)
+                            while dt.datetime.now(dt.timezone.utc) < pg_deadline:
+                                party_grids = page.evaluate(
+                                    """() => {
+                                      const root = document.querySelector('#divDocumentMetaData');
+                                      if (!root || !window.jQuery) return [];
+                                      return Array.from(root.querySelectorAll('[data-role="grid"]')).map(g => {
+                                        const kg = jQuery(g).data('kendoGrid');
+                                        const items = kg ? kg.dataSource.data().toJSON() : [];
+                                        const hasRole = items.some(it => it && it.Role && it.Role !== 'Attorney');
+                                        return {id: g.id, hasRole, count: items.length, items: items.map((it, ridx) => ({
+                                          rowIdx: ridx,
+                                          PartyId: it.PartyId || '',
+                                          FullName: it.FullName || '',
+                                          PartyDisplayName: it.PartyDisplayName || it.FullName || '',
+                                          Role: it.Role || ''
+                                        }))};
+                                      });
+                                    }"""
+                                ) or []
+                                if any(g.get("hasRole") and g.get("items") for g in party_grids):
+                                    break
+                                page.wait_for_timeout(350)
+                            party_grid = next((g for g in party_grids if g.get("hasRole") and g.get("items")), None) or next(
+                                (g for g in party_grids if g.get("items")), None
+                            )
+                            if party_grid is not None:
+                                picked = _pick_filing_party_row(
+                                    party_grid["items"],
+                                    filing_party_name=party_hint,
+                                    account_display_name=acct_name,
+                                )
+                                if picked is not None:
+                                    gid = party_grid["id"]
+                                    cb = page.locator(f'#{gid} tbody tr').nth(int(picked["rowIdx"])).locator('input.chkbx, input[type="checkbox"]').first
+                                    if cb.is_visible(timeout=2_500):
+                                        if not cb.is_checked():
+                                            cb.click()
+                                            page.wait_for_timeout(900)
+                                        selected_party_label = f"{picked.get('PartyDisplayName') or picked.get('FullName')} ({picked.get('Role')})"
+
+                            lead_path = str(Path(item["lead_document_path"]).expanduser().resolve())
+                            rows_before = page.locator("#DocumentsGrid tbody tr").count()
+                            try:
+                                with page.expect_navigation(wait_until="domcontentloaded", timeout=45_000):
+                                    page.locator("#uploader-hidden-file-input").set_input_files(lead_path)
+                            except Exception:
+                                page.wait_for_timeout(1_500)
+                                rows_after = page.locator("#DocumentsGrid tbody tr").count()
+                                if rows_after <= rows_before:
+                                    raise RuntimeError(
+                                        f"Failed to upload replacement/added PDF {Path(lead_path).name} on /JtiOrderDocuments."
+                                    )
+                            try:
+                                page.wait_for_load_state("networkidle", timeout=8_000)
+                            except Exception:
+                                page.wait_for_timeout(800)
+                            progress["documents_added"].append(
+                                {
+                                    "filename": Path(lead_path).name,
+                                    "matched_document_type": str(matched_dt.get("Text") or "").strip(),
+                                    "complaint": str((matched_comp or {}).get("Text") or "").strip(),
+                                    "filing_party": selected_party_label,
+                                }
+                            )
+
+                progress["documents_after"] = _read_docs_grid(page)
+                if eff_mode != "inspect":
+                    cont = page.locator('#Continue, button:has-text("CONTINUE")').first
+                    if cont.is_visible(timeout=4_000) and not cont.is_disabled():
+                        cont.click()
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=15_000)
+                        except Exception:
+                            page.wait_for_timeout(1_200)
+                else:
+                    _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/JtiOrderFilerInfo")
+                progress["steps_completed"].append("JtiOrderDocuments")
+
+            # 4. /JtiOrderFilerInfo — read party rows, enforce Consent to eService & preserve/override Fee Waiver
+            if "/jtiorderfilerinfo" in page.url.lower():
+                rows = page.locator("table tbody tr")
+                row_count = rows.count()
+                verified_rows: list[dict[str, Any]] = []
+                all_consent_yes = row_count > 0
+
+                for ridx in range(row_count):
+                    row = rows.nth(ridx)
+                    row_txt = re.sub(r"\s+", " ", (row.inner_text() or "").strip())
+                    row_low = row_txt.lower()
+                    edit_link = row.locator("a.k-grid-Edit, a[aria-label='Edit']").first
+                    if eff_mode != "inspect" and edit_link.is_visible(timeout=1_500):
+                        had_fee_waiver = "fee exemption: fee waiver" in row_low
+                        had_govt_exempt = "fee exemption: government" in row_low
+                        had_first_app_paid = "first appearance fees paid: yes" in row_low
+                        had_consent_yes = "consent to eservice: yes" in row_low
+
+                        want_eservice = had_consent_yes if consent_to_eservice is None else bool(consent_to_eservice)
+                        if fee_override_explicit:
+                            want_existing_waiver = fee_mode_l == "waiver_existing"
+                            want_concurrent_waiver = fee_mode_l == "waiver_concurrent"
+                            want_govt_exempt = party_exemption["exemption_type"] == "government_agency"
+                        else:
+                            want_existing_waiver = had_fee_waiver
+                            want_concurrent_waiver = False
+                            want_govt_exempt = had_govt_exempt
+
+                        needs_edit = (
+                            (want_eservice != had_consent_yes)
+                            or (want_existing_waiver != had_fee_waiver)
+                            or want_concurrent_waiver
+                            or (want_govt_exempt != had_govt_exempt)
+                        )
+                        if needs_edit:
+                            edit_link.click()
+                            save_btn = page.locator("#saveAdditionalInfoTags").first
+                            save_btn.wait_for(state="visible", timeout=5_000)
+
+                            def _set_cb(sel: str, desired: bool) -> None:
+                                el = page.locator(sel).first
+                                try:
+                                    if el.is_visible(timeout=800):
+                                        if desired and not el.is_checked():
+                                            el.check()
+                                        elif not desired and el.is_checked():
+                                            el.uncheck()
+                                except Exception:
+                                    pass
+
+                            _set_cb("#EfspFirstAppearancePaid", had_first_app_paid)
+                            _set_cb("#EfspFeeWaiverFiled", want_existing_waiver)
+                            _set_cb("#EfspGovermentExempt", want_govt_exempt)
+                            if want_concurrent_waiver:
+                                _set_cb("#FeesWaived", True)
+                                page.wait_for_timeout(300)
+                                _set_kendo_dd(page, "#FeesType", "FEE_WAIVER")
+                            _set_cb("#EService", want_eservice)
+
+                            save_btn.click()
+                            page.wait_for_timeout(1_200)
+                            try:
+                                page.wait_for_load_state("networkidle", timeout=10_000)
+                            except Exception:
+                                pass
+
+                    after_txt = re.sub(r"\s+", " ", (page.locator("table tbody tr").nth(ridx).inner_text() or "").strip())
+                    consent_ok = "consent to eservice: yes" in after_txt.lower()
+                    if consent_to_eservice and not consent_ok:
+                        all_consent_yes = False
+                    verified_rows.append(
+                        {
+                            "row_text": after_txt,
+                            "consent_to_eservice_yes": consent_ok,
+                            "fee_waiver_active": "fee exemption: fee waiver" in after_txt.lower(),
+                        }
+                    )
+
+                progress["filer_info_parties"] = verified_rows
+                progress["consent_to_eservice_verified"] = bool(verified_rows and all_consent_yes) if verified_rows else None
+
+                if eff_mode != "inspect":
+                    cont = page.locator('#Continue, button:has-text("CONTINUE")').first
+                    if cont.is_visible(timeout=4_000) and not cont.is_disabled():
+                        cont.click()
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=15_000)
+                        except Exception:
+                            page.wait_for_timeout(1_200)
+                else:
+                    _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/OrderEService")
+                progress["steps_completed"].append("JtiOrderFilerInfo")
+
+            # 5. /OrderEService — read currently checked recipients; apply replace/add/remove ONLY if requested
+            if "/ordereservice" in page.url.lower():
+                rows_data = page.evaluate(
+                    """() => {
+                      const trs = Array.from(document.querySelectorAll('#ServiceRecipient tbody tr'));
+                      return trs.map((tr, idx) => {
+                        const cells = Array.from(tr.cells).map(td => (td.innerText || '').trim());
+                        const cb = tr.querySelector('input[type="checkbox"]');
+                        return {idx, name: cells[1] || '', email: cells[2] || '', checked: !!(cb && cb.checked)};
+                      });
+                    }"""
+                ) or []
+                progress["eservice_recipients_before"] = [
+                    {"name": r["name"], "email": r["email"]} for r in rows_data if r.get("checked")
+                ]
+
+                if eff_mode != "inspect" and eservice_recipients is not None:
+                    wanted = [str(r).strip() for r in eservice_recipients if str(r).strip()]
+                    if es_act == "replace":
+                        # Determine exact row indices to keep checked
+                        keep_indices: set[int] = set()
+                        unmatched: list[str] = []
+                        for req in wanted:
+                            req_low = req.lower()
+                            hit = next(
+                                (r for r in rows_data if r["idx"] not in keep_indices and (r["email"] or "").lower() == req_low),
+                                None,
+                            ) or next(
+                                (
+                                    r
+                                    for r in rows_data
+                                    if r["idx"] not in keep_indices
+                                    and (req_low in (r["email"] or "").lower() or req_low in (r["name"] or "").lower())
+                                ),
+                                None,
+                            )
+                            if hit is not None:
+                                keep_indices.add(hit["idx"])
+                            else:
+                                unmatched.append(req)
+                        # Uncheck rows no longer wanted, check rows newly wanted
+                        for r in rows_data:
+                            should_check = r["idx"] in keep_indices
+                            if bool(r["checked"]) != should_check:
+                                cb = page.locator("#ServiceRecipient tbody tr").nth(r["idx"]).locator('input[type="checkbox"]').first
+                                if cb.is_visible(timeout=1_500):
+                                    cb.click()
+                                    page.wait_for_timeout(300)
+                        progress["unmatched_eservice_recipients"] = unmatched
+                    elif es_act == "add":
+                        used = {r["idx"] for r in rows_data if r.get("checked")}
+                        unmatched = []
+                        for req in wanted:
+                            req_low = req.lower()
+                            # Already checked?
+                            if any(
+                                r["idx"] in used
+                                and (req_low == (r["email"] or "").lower() or req_low in (r["name"] or "").lower())
+                                for r in rows_data
+                            ):
+                                continue
+                            hit = next(
+                                (r for r in rows_data if r["idx"] not in used and (r["email"] or "").lower() == req_low),
+                                None,
+                            ) or next(
+                                (
+                                    r
+                                    for r in rows_data
+                                    if r["idx"] not in used
+                                    and (req_low in (r["email"] or "").lower() or req_low in (r["name"] or "").lower())
+                                ),
+                                None,
+                            )
+                            if hit is not None:
+                                used.add(hit["idx"])
+                                cb = page.locator("#ServiceRecipient tbody tr").nth(hit["idx"]).locator('input[type="checkbox"]').first
+                                if cb.is_visible(timeout=1_500) and not cb.is_checked():
+                                    cb.click()
+                                    page.wait_for_timeout(300)
+                            else:
+                                unmatched.append(req)
+                        progress["unmatched_eservice_recipients"] = unmatched
+                    elif es_act == "remove":
+                        for req in wanted:
+                            req_low = req.lower()
+                            for r in rows_data:
+                                if r.get("checked") and (
+                                    req_low == (r["email"] or "").lower()
+                                    or req_low in (r["email"] or "").lower()
+                                    or req_low in (r["name"] or "").lower()
+                                ):
+                                    cb = page.locator("#ServiceRecipient tbody tr").nth(r["idx"]).locator('input[type="checkbox"]').first
+                                    if cb.is_visible(timeout=1_500) and cb.is_checked():
+                                        cb.click()
+                                        page.wait_for_timeout(300)
+
+                # Re-read final checked recipients
+                final_es = page.evaluate(
+                    """() => {
+                      const out = [];
+                      for (const tr of document.querySelectorAll('#ServiceRecipient tbody tr')) {
+                        const cb = tr.querySelector('input[type="checkbox"]');
+                        if (cb && cb.checked) {
+                          const cells = Array.from(tr.cells).map(td => (td.innerText || '').trim());
+                          out.push({name: cells[1] || '', email: cells[2] || ''});
+                        }
+                      }
+                      return out;
+                    }"""
+                ) or []
+                progress["selected_eservice_recipients"] = final_es
+                if progress["unmatched_eservice_recipients"]:
+                    progress["wizard_warnings"].append(
+                        f"Some eService recipients were not found in One Legal's Service List: "
+                        f"{', '.join(progress['unmatched_eservice_recipients'])}."
+                    )
+
+                if eff_mode != "inspect":
+                    if final_es:
+                        cont = page.locator('#order-e-service-continue, #Continue, button:has-text("CONTINUE")').first
+                        if cont.is_visible(timeout=3_000) and not cont.is_disabled():
+                            cont.click()
+                            try:
+                                page.wait_for_load_state("networkidle", timeout=15_000)
+                            except Exception:
+                                page.wait_for_timeout(1_200)
+                    else:
+                        skip_btn = page.locator('#Skip, button:has-text("SKIP E-SERVICE")').first
+                        if skip_btn.is_visible(timeout=2_500):
+                            skip_btn.click()
+                            try:
+                                page.wait_for_load_state("networkidle", timeout=15_000)
+                            except Exception:
+                                page.wait_for_timeout(1_200)
+                else:
+                    _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/JtiOrderReview")
+                progress["steps_completed"].append("OrderEService")
+
+            # 6. /JtiOrderReview — read-only inspect OR save back in place (same draft_id!) OR submit
+            if eff_mode == "inspect":
+                if "/jtiorderreview" not in page.url.lower():
+                    _goto_safe(page, f"{ONE_LEGAL_ORIGIN}/JtiOrderReview")
+                body_txt = page.inner_text("body")
+                est_fee = _extract_estimated_fee_usd(body_txt)
+                sub_btn = page.locator("#Submit").first
+                sub_ready = False
+                try:
+                    sub_ready = sub_btn.is_visible(timeout=1_200) and not sub_btn.is_disabled()
+                except Exception:
+                    sub_ready = False
+                return {
+                    "status": "draft_inspected",
+                    "mode": "inspect",
+                    "draft_id": did,
+                    "submit_ready": sub_ready,
+                    "estimated_fee_usd": est_fee,
+                    "review_url": page.url,
+                    "order_info": progress["order_info_before"],
+                    "documents": progress["documents_before"],
+                    "filer_info_parties": progress["filer_info_parties"],
+                    "consent_to_eservice_verified": progress["consent_to_eservice_verified"],
+                    "selected_eservice_recipients": progress["selected_eservice_recipients"],
+                    "fees_charged": False,
+                }
+
+            res = self._save_draft_or_submit(
+                page,
+                eff_mode=eff_mode,
+                order_label=f"update_draft_{did[:8]}",
+                policy=policy,
+                expected_draft_id=did,
+                extra_meta={
+                    "updated_in_place": True,
+                    "steps_completed": progress["steps_completed"],
+                    "order_info_before": progress["order_info_before"],
+                    "order_info_after": progress["order_info_after"],
+                    "documents_before": progress["documents_before"],
+                    "documents_removed": progress["documents_removed"],
+                    "documents_added": progress["documents_added"],
+                    "documents_after": progress["documents_after"],
+                    "filer_info_parties": progress["filer_info_parties"],
+                    "consent_to_eservice_verified": progress["consent_to_eservice_verified"],
+                    "eservice_recipients_before": progress["eservice_recipients_before"],
+                    "selected_eservice_recipients": progress["selected_eservice_recipients"],
+                    "unmatched_eservice_recipients": progress["unmatched_eservice_recipients"],
+                },
+            )
+            if not res.get("draft_id"):
+                res["draft_id"] = did
+            res["warnings"] = list(all_warnings) + list(progress["wizard_warnings"])
             res["fee_guidance"] = fee_guidance
             res["plan"] = plan
             return res

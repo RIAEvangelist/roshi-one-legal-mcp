@@ -1445,6 +1445,107 @@ def test_jti_wizard_helpers_consent_default_and_fee_extraction(tmp_path: Path) -
     assert dry["plan"]["filings"][0]["description_explicit"] is False
 
 
+def test_update_and_delete_draft_helpers_policy_and_mcp_registration(tmp_path: Path) -> None:
+    """Verify in-place draft modification helpers, safety policy rails, client HTTP calls, and MCP tool registration."""
+    from one_legal_mcp.server import mcp
+    from one_legal_mcp.wizard import _match_draft_document, _resolve_documents_action
+
+    # 1. MCP server exposes update_draft and delete_draft alongside list_drafts & create_filing_order
+    tools = set(mcp._tool_manager._tools.keys())
+    assert {"list_drafts", "update_draft", "delete_draft", "create_filing_order"}.issubset(tools)
+
+    # 2. documents_action resolution
+    assert _resolve_documents_action("auto", has_new_docs=False, has_remove_docs=False) == "keep"
+    assert _resolve_documents_action("auto", has_new_docs=True, has_remove_docs=False) == "replace_all"
+    assert _resolve_documents_action("auto", has_new_docs=False, has_remove_docs=True) == "remove_only"
+    assert _resolve_documents_action("auto", has_new_docs=True, has_remove_docs=True) == "add"
+    assert _resolve_documents_action("add", has_new_docs=True, has_remove_docs=False) == "add"
+    with pytest.raises(ValueError, match="Invalid documents_action"):
+        _resolve_documents_action("bogus", has_new_docs=False, has_remove_docs=False)
+
+    # 3. Draft document matching by GUID, filename, title, and document type
+    row = {
+        "DocumentId": "631fa228-ee63-4d8f-bcac-d895206792db",
+        "CustomerFileName": "POS050_Sample_REV02.pdf",
+        "DocumentTitle": "Proof - Electronic Service",
+        "DocumentTypeName": "Proof - Electronic Service",
+        "Description": "Service of Orders",
+    }
+    assert _match_draft_document(row, "631fa228-ee63-4d8f-bcac-d895206792db") is True
+    assert _match_draft_document(row, "631fa228") is True
+    assert _match_draft_document(row, "REV02.pdf") is True
+    assert _match_draft_document(row, "electronic service") is True
+    assert _match_draft_document(row, "Unrelated Motion") is False
+
+    # 4. update_draft & create_filing_order(draft_id=...) dry_run validation & safety rails
+    store = AccountStore(config_dir=tmp_path / "cfg")
+    pol_store = PolicyStore(config_dir=tmp_path / "cfg")
+    wiz = OneLegalOrderWizard(store=store, policy_store=pol_store, vault_dir=tmp_path / "vault")
+    rev_pdf = tmp_path / "POS050_Sample_REV03.pdf"
+    rev_pdf.write_bytes(b"%PDF-1.4\n%revised\n")
+    sample_did = "11111111-2222-3333-4444-555555555555"
+
+    # Metadata-only edit keeps existing documents untouched
+    meta_edit = wiz.update_draft(
+        draft_id=sample_did,
+        clerk_message="Updated clerk note for Case 26FL000123",
+        eservice_recipients=["counsel@example.com"],
+        eservice_action="add",
+        mode="dry_run",
+        dry_run=True,
+    )
+    assert meta_edit["status"] == "dry_run_validated"
+    assert meta_edit["draft_id"] == sample_did
+    assert meta_edit["plan"]["documents_action"] == "keep"
+    assert meta_edit["plan"]["order_info_overrides"]["clerk_message"] == "Updated clerk note for Case 26FL000123"
+    assert meta_edit["plan"]["eservice_overrides"]["eservice_action"] == "add"
+    assert meta_edit["plan"]["filer_info_overrides"]["consent_to_eservice"] is True
+
+    # create_filing_order(draft_id=...) delegates cleanly to update_draft in place!
+    via_create = wiz.create_filing_order(
+        draft_id=sample_did,
+        documents=[str(rev_pdf)],
+        document_type="Proof - Electronic Service",
+        mode="dry_run",
+        dry_run=True,
+    )
+    assert via_create["status"] == "dry_run_validated"
+    assert via_create["draft_id"] == sample_did
+    assert via_create["plan"]["documents_action"] == "replace_all"
+    assert "Update Saved Draft In Place" in via_create["plan"]["order_pipeline"]
+
+    # Live submit blocked without confirm_submit & draft_only_mode
+    with pytest.raises(PolicyViolationError):
+        wiz.update_draft(draft_id=sample_did, mode="submit", dry_run=False, confirm_submit=False)
+    with pytest.raises(ValueError, match="Invalid One Legal draft_id"):
+        wiz.update_draft(draft_id="not valid!!", mode="dry_run")
+
+    # delete_draft dry_run preview & mocked HTTP remove_draft
+    del_prev = wiz.delete_draft(draft_id=sample_did, dry_run=True)
+    assert del_prev["status"] == "dry_run_validated"
+    assert del_prev["draft_id"] == sample_did
+
+    store.save_cookies("default", parse_cookie_header_string("ASP.NET_SessionId=ok"))
+    calls: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path))
+        if req.url.path == "/Drafts/GetDraftListItems":
+            return httpx.Response(200, json={"Items": [{"Id": sample_did, "CaseNumber": "26FL000123"}], "TotalCount": 1})
+        if req.url.path == f"/Drafts/RemoveDraft/{sample_did}":
+            return httpx.Response(200, text="ok")
+        return httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    with OneLegalClient(store=store, alias="default", auto_refresh=False, http_client=http) as client:
+        found = client.find_draft(sample_did)
+        assert found is not None and found["CaseNumber"] == "26FL000123"
+        rm = client.remove_draft(sample_did)
+        assert rm["status"] == "removed" and rm["http_status"] == 200
+    assert ("POST", f"/Drafts/RemoveDraft/{sample_did}") in calls
+
+
+
 
 def test_one_legal_twin_bridge_silent_capture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     store = AccountStore(config_dir=tmp_path / "ol_cfg", hydrate_from_env=False)

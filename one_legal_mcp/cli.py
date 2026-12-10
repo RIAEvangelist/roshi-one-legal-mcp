@@ -101,6 +101,20 @@ def build_parser() -> argparse.ArgumentParser:
     pol.add_argument("action", choices=["show", "lock", "unlock", "draft-only-on", "draft-only-off", "set-cap"])
     pol.add_argument("--max-fee", type=float, default=500.0)
 
+    drf = sub.add_parser("drafts", help="List, inspect, or delete saved One Legal draft orders")
+    drf_sub = drf.add_subparsers(dest="drafts_action", required=True)
+    drf_ls = drf_sub.add_parser("list", help="List saved One Legal draft orders")
+    drf_ls.add_argument("--account", default="")
+    drf_ls.add_argument("--all-contacts", action="store_true")
+    drf_in = drf_sub.add_parser("inspect", help="Inspect full live contents of a saved draft read-only")
+    drf_in.add_argument("draft_id")
+    drf_in.add_argument("--account", default="")
+    drf_in.add_argument("--headless", action="store_true", default=True)
+    drf_del = drf_sub.add_parser("delete", help="Delete a saved One Legal draft (dry-run unless --confirm)")
+    drf_del.add_argument("draft_id")
+    drf_del.add_argument("--account", default="")
+    drf_del.add_argument("--confirm", action="store_true")
+
     dash = sub.add_parser("dashboard", help="Run the localhost Court-Clerk Dashboard & REST/SSE API")
     dash.add_argument("--host", default="127.0.0.1")
     dash.add_argument("--port", type=int, default=DEFAULT_DASHBOARD_PORT)
@@ -502,6 +516,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         _print_json(res)
         return 0
+
+    if args.cmd == "drafts":
+        from .wizard import OneLegalOrderWizard
+
+        wiz = OneLegalOrderWizard(store=store, policy_store=policy_store, vault_dir=vault.vault_dir)
+        if args.drafts_action == "list":
+            with OneLegalClient(store=store, alias=args.account or None) as client:
+                _print_json(client.list_drafts(all_contacts=bool(args.all_contacts)))
+            return 0
+        if args.drafts_action == "inspect":
+            _print_json(wiz.update_draft(draft_id=args.draft_id, account=args.account or None, mode="inspect", dry_run=False, headless=bool(args.headless)))
+            return 0
+        if args.drafts_action == "delete":
+            _print_json(wiz.delete_draft(draft_id=args.draft_id, account=args.account or None, dry_run=not bool(args.confirm), confirm_delete=bool(args.confirm)))
+            return 0
 
     if args.cmd == "dashboard":
         srv = OneLegalDashboardServer(

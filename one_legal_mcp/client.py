@@ -318,7 +318,14 @@ class OneLegalClient:
         creds_path = Path(self.profile.credentials_file) if self.profile.credentials_file else None
         has_creds = bool(creds_path and creds_path.exists())
         has_profile = bool(self.profile.profile_dir and Path(self.profile.profile_dir).exists())
-        if not (has_creds or has_profile):
+        has_bridge = False
+        try:
+            from .twin_bridge_client import get_twin_bridge_status
+
+            has_bridge = bool(get_twin_bridge_status(mcp_id="roshi-one-legal-mcp").get("connected"))
+        except Exception:
+            has_bridge = False
+        if not (has_creds or has_profile or has_bridge):
             return False
         try:
             self.store.login_via_browser(
@@ -645,6 +652,29 @@ class OneLegalClient:
             f"{ONE_LEGAL_ORIGIN}/Drafts/GetDraftListItems",
             params=params,
         ).json()
+
+    def find_draft(self, draft_id: str, *, all_contacts: bool = False) -> dict[str, Any] | None:
+        """Look up a specific saved draft record by its GUID from `/Drafts/GetDraftListItems`."""
+        target = (draft_id or "").strip().lower()
+        if not target:
+            return None
+        data = self.list_drafts(all_contacts=all_contacts, page=1, page_size=100)
+        for item in (data.get("Items") or []) if isinstance(data, dict) else []:
+            if str(item.get("Id") or "").strip().lower() == target:
+                return dict(item)
+        return None
+
+    def remove_draft(self, draft_id: str) -> dict[str, Any]:
+        """Permanently remove a saved One Legal draft via `POST /Drafts/RemoveDraft/{draft_id}`."""
+        did = (draft_id or "").strip()
+        if not did or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", did):
+            raise ValueError(f"Invalid One Legal draft_id {draft_id!r}.")
+        resp = self._request("POST", f"{ONE_LEGAL_ORIGIN}/Drafts/RemoveDraft/{did}")
+        return {
+            "status": "removed" if 200 <= resp.status_code < 300 else "error",
+            "draft_id": did,
+            "http_status": resp.status_code,
+        }
 
     # --- Case Portfolio & Matters BFF ---
 
