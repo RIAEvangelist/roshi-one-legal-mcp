@@ -1081,7 +1081,11 @@ class OneLegalDashboardServer:
             local_hostname=_LAN_CANON_HOST,
             get_state_fn=_lan_state,
         )
-        self._httpd = ThreadingHTTPServer((self.host, self.port), wrapped_handler)
+        from .lan_share import bind_http_server_with_fallback
+
+        self._httpd, _actual_p, _fell_back = bind_http_server_with_fallback(
+            ThreadingHTTPServer, self.host, self.port, wrapped_handler
+        )
         self._httpd.daemon_threads = True
         self.port = int(self._httpd.server_address[1])
         h_cfg = load_hosting_config(self.store.config_dir)
