@@ -33,8 +33,12 @@
 
     <div class="grid">
       <div class="card">
-        <h3>eFiling &amp; Physical Court Filing</h3>
-        <p><code>create_filing_order</code> supports Case Initiation and Subsequent Filing across CA/NV/Federal courts, with optional bundled eService (<code>efiling_eservice</code>), File+Serve+File (<code>efiling_serve</code>), and inline Courtesy Copy Delivery.</p>
+        <h3>eFiling &amp; Full JTI Wizard</h3>
+        <p><code>create_filing_order</code> walks the full JTI File &amp; Serve wizard—from Recent Cases through Filer Info (Consent to eService &amp; Fee Waiver), eService, and Review Save Draft—and accepts <code>draft_id</code> to resume an existing draft.</p>
+      </div>
+      <div class="card">
+        <h3>In-Place Draft Editing &amp; Cleanup</h3>
+        <p><code>update_draft</code> inspects or modifies saved drafts in place (<code>inspect</code>, <code>save_draft</code>, or gated <code>submit</code>), while <code>delete_draft</code> cleanly removes obsolete drafts before re-staging.</p>
       </div>
       <div class="card">
         <h3>Standalone eService</h3>
@@ -59,9 +63,9 @@
     </div>
 
     <div class="callout">
-      <strong>Three-Stage Safety Gate:</strong> <code>mode="dry_run"</code> (validate local PDFs &amp; policy, zero portal writes) → <code>mode="save_draft", dry_run=False</code> (uploads PDFs &amp; clicks <strong>SAVE DRAFT</strong> inside One Legal, $0 charged) → <code>mode="submit", dry_run=False, confirm_submit=True</code> (only after explicit human approval and fee cap check).
+      <strong>Three-Stage Safety Gate &amp; Fee Guardrails:</strong> <code>mode="dry_run"</code> (validate local PDFs &amp; policy, zero portal writes) → <code>mode="save_draft", dry_run=False</code> (uploads PDFs &amp; clicks <strong>SAVE DRAFT</strong> inside One Legal, $0 charged) → <code>mode="submit", dry_run=False, confirm_submit=True</code> (only after explicit human approval, fee-waiver verification, and <code>max_order_fee_usd</code> enforcement).
     </div>
   </main>
-  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="monitoring.html">Next: Clerk Monitoring &amp; Conformed Vault →</a></footer>
+  <footer>Roshi's One Legal MCP v0.1.1 · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="monitoring.html">Next: Clerk Monitoring &amp; Conformed Vault →</a></footer>
 </body>
 </html>

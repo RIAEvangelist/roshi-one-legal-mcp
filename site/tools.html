@@ -27,8 +27,8 @@
   </header>
 
   <main>
-    <span class="eyebrow">FastMCP Tool Catalog</span>
-    <h1>MCP Tools Reference (25 Tools)</h1>
+    <span class="eyebrow">FastMCP Tool Catalog · v0.1.1</span>
+    <h1>MCP Tools Reference (35 Tools)</h1>
     <input class="filter-input" id="q" placeholder="Filter tools by name or capability..." oninput="filterRows()" />
     <table>
       <thead><tr><th>Tool</th><th>Category</th><th>Description</th></tr></thead>
@@ -36,7 +36,7 @@
         <tr><td><code>one_legal_doctor</code></td><td>Diagnostics</td><td>Inspect accounts, browser detection, DPAPI/crypto backend, vault stats, policy, dashboard &amp; Roshi ecosystem.</td></tr>
         <tr><td><code>add_account</code></td><td>Accounts</td><td>Add a One Legal account using encrypted local credentials and/or interactive Chrome/Edge login.</td></tr>
         <tr><td><code>store_credentials</code></td><td>Accounts</td><td>Encrypt &amp; persist One Legal email/password locally (never exposed in logs or replies).</td></tr>
-        <tr><td><code>connect_account</code></td><td>Accounts</td><td>Authenticate via stored encrypted credentials or interactive Chrome/Edge browser + live session verification.</td></tr>
+        <tr><td><code>connect_account</code></td><td>Accounts</td><td>Authenticate via TWiN's Bridge zero-prompt hydration (20s cold-wake/SSE, multi-profile), stored encrypted credentials, or interactive browser.</td></tr>
         <tr><td><code>list_accounts</code></td><td>Accounts</td><td>List configured One Legal accounts (safe metadata only).</td></tr>
         <tr><td><code>remove_account</code></td><td>Accounts</td><td>Delete an account profile, encrypted credentials, cookies, and browser profile (requires confirmation).</td></tr>
         <tr><td><code>set_default_account</code></td><td>Accounts</td><td>Switch the default account alias used when <code>account</code> is omitted.</td></tr>
@@ -49,7 +49,9 @@
         <tr><td><code>list_drafts</code></td><td>Drafts</td><td>List saved One Legal draft orders via <code>/Drafts/GetDraftListItems</code>.</td></tr>
         <tr><td><code>lookup_court_filing_rules</code></td><td>Reference</td><td>Live lookup of jurisdictions, states, courts, location codes, sheriff courts, case categories/types, doc types &amp; contacts.</td></tr>
         <tr><td><code>get_billing_summary</code></td><td>Billing</td><td>Retrieve Billing Center invoices, statements, payments &amp; strictly masked payment methods.</td></tr>
-        <tr><td><code>create_filing_order</code></td><td>Filing</td><td>Prepare (<code>dry_run</code>), stage as Draft (<code>save_draft</code>), or submit eFiling / Physical Filing + optional eService, Process Serving &amp; Courtesy Copy.</td></tr>
+        <tr><td><code>create_filing_order</code></td><td>Filing</td><td>Prepare (<code>dry_run</code>), stage as Draft (<code>save_draft</code>, optional <code>draft_id</code>), or submit eFiling / Physical Filing + optional eService, Fee Waiver &amp; Courtesy Copy.</td></tr>
+        <tr><td><code>update_draft</code></td><td>Drafts</td><td>Inspect, update in place (<code>save_draft</code>), or submit an existing One Legal draft order via the full JTI wizard.</td></tr>
+        <tr><td><code>delete_draft</code></td><td>Drafts</td><td>Delete a saved One Legal draft order cleanly (requires confirmation).</td></tr>
         <tr><td><code>create_eservice_order</code></td><td>Serving</td><td>Prepare, draft, or submit standalone trackable eService orders.</td></tr>
         <tr><td><code>create_courtesy_copy_order</code></td><td>Delivery</td><td>Prepare, draft, or submit Courtesy Copy Delivery (CCD) or Other Court Delivery (OCD).</td></tr>
         <tr><td><code>create_service_of_process_order</code></td><td>Serving</td><td>Prepare, draft, or submit Service of Process (personal/agent/posting/mail) or Sheriff Delivery.</td></tr>
@@ -57,7 +59,15 @@
         <tr><td><code>export_docket</code></td><td>Export</td><td>Export docket &amp; clerk status audit log to Markdown, CSV, or JSON under <code>~/OneLegalExports/</code>.</td></tr>
         <tr><td><code>manage_watch_rules</code></td><td>Watcher</td><td>List, add, toggle, delete, inspect events, or run-once docket monitoring rules.</td></tr>
         <tr><td><code>manage_policy</code></td><td>Safety</td><td>Inspect or configure <code>draft_only_mode</code>, <code>max_order_fee_usd</code>, and sealed-case ignore lists (respects CLI lock).</td></tr>
-        <tr><td><code>manage_dashboard</code></td><td>Dashboard</td><td>Start, stop, or inspect the local Court-Clerk Dashboard &amp; REST/SSE API (<code>https://roshi.onelegal.local</code>).</td></tr>
+        <tr><td><code>manage_hosting</code></td><td>Intranet</td><td>Inspect or toggle <code>local_only</code> vs Bearer-authenticated Intranet sharing (offline QR, single-label mDNS &amp; <code>/trust</code> CA bootstrap).</td></tr>
+        <tr><td><code>manage_dashboard</code></td><td>Dashboard</td><td>Start, stop, or inspect the local Hybrid Sanctuary Studio &amp; REST/SSE API (<code>https://roshi.onelegal.local/</code>).</td></tr>
+        <tr><td><code>open_dashboard</code></td><td>Dashboard</td><td>Launch <code>https://roshi.onelegal.local/</code> in the installed desktop web app or default browser.</td></tr>
+        <tr><td><code>manage_heartbeat</code></td><td>Watcher</td><td>Configure or trigger the background docket sync &amp; clerk-rejection monitoring heartbeat.</td></tr>
+        <tr><td><code>download_and_convert_docket</code></td><td>OCR Vault</td><td>Batch-download conformed PDFs and convert them to searchable local Markdown with SHA-256 provenance.</td></tr>
+        <tr><td><code>convert_court_pdf</code></td><td>OCR Vault</td><td>Convert a single court PDF filing or conformed copy into clean local Markdown.</td></tr>
+        <tr><td><code>verify_markdown_vault</code></td><td>OCR Vault</td><td>Audit and verify SHA-256 integrity across vaulted conformed PDFs and OCR Markdown files.</td></tr>
+        <tr><td><code>decisions_search_documents</code></td><td>AI Search</td><td>Run calibrated local Decisions relevance search over vaulted court documents.</td></tr>
+        <tr><td><code>open_account_setup</code></td><td>Accounts</td><td>Open the private Account Setup UI to sign in or store encrypted One Legal credentials locally.</td></tr>
       </tbody>
     </table>
   </main>
@@ -69,6 +79,6 @@
       });
     }
   </script>
-  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="cli.html">Next: CLI, Hermes &amp; All AI Hosts →</a></footer>
+  <footer>Roshi's One Legal MCP v0.1.1 · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="cli.html">Next: CLI, Hermes &amp; All AI Hosts →</a></footer>
 </body>
 </html>

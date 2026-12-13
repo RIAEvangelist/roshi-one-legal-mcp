@@ -27,17 +27,25 @@
   </header>
 
   <main>
-    <span class="eyebrow">Defense-in-Depth for Legal Teams</span>
-    <h1>Encrypted Credential Vault, Session Serialization &amp; CLI Policy Lock</h1>
+    <span class="eyebrow">Defense-in-Depth · TWiN's Bridge · Intranet Sharing</span>
+    <h1>TWiN's Bridge Auth, Encrypted Vault, Intranet mDNS &amp; Policy Lock</h1>
 
     <div class="grid">
       <div class="card">
-        <h3>OS-Encrypted Credentials</h3>
-        <p>Passwords and session cookies are encrypted via native <strong>Windows DPAPI</strong> (<code>CryptProtectData</code>) on Windows or <strong>PBKDF2-HMAC-SHA256 + <code>0600</code> keyfile</strong> on macOS/Linux under <code>~/.roshi-one-legal-mcp/</code>. Add credentials privately via the localhost dashboard or CLI so they never touch an LLM prompt.</p>
+        <h3>TWiN's Bridge Zero-Prompt Priority</h3>
+        <p>When <strong>TWiN's Bridge</strong> is installed, One Legal sessions hydrate silently from your signed-in browser across multi-profile discovery with a <strong>20s cold-wake</strong> and <strong>SSE health check</strong>—with <strong>strict no-CDP fallback</strong> so Chrome remote-debugging prompts never interrupt you.</p>
       </div>
       <div class="card">
-        <h3>CLI-Lockable Draft-Only Mode</h3>
-        <p>Run <code>roshi-one-legal-cli policy draft-only-on &amp;&amp; roshi-one-legal-cli policy lock</code> so AI agents can prepare and stage One Legal drafts—but can never click final Submit or exceed <code>max_order_fee_usd</code>.</p>
+        <h3>OS-Encrypted Credentials</h3>
+        <p>Passwords and session cookies are encrypted via native <strong>Windows DPAPI</strong> (<code>CryptProtectData</code>) on Windows or <strong>PBKDF2-HMAC-SHA256 + <code>0600</code> keyfile</strong> on macOS/Linux under <code>~/.roshi-one-legal-mcp/</code>. Add credentials privately via <code>https://roshi.onelegal.local/</code> or CLI so they never touch an LLM prompt.</p>
+      </div>
+      <div class="card">
+        <h3>Rule 16 Intranet Sharing &amp; LAN <code>/trust</code></h3>
+        <p>Defaults to <code>local_only</code>. Opt-in Intranet hosting provides a <strong>100% offline QR code</strong>, HttpOnly cookie pairing, port-free single-label mDNS (<code>&lt;machine&gt;-roshi-onelegal.local</code>) with mDNS/IP toggle, LAN <code>/trust</code> CA bootstrap, unknown-host <code>404</code>, and open-port fallback.</p>
+      </div>
+      <div class="card">
+        <h3>CLI-Lockable Draft-Only Mode &amp; Fee Caps</h3>
+        <p>Run <code>roshi-one-legal-cli policy draft-only-on &amp;&amp; roshi-one-legal-cli policy lock</code> so AI agents can prepare and edit One Legal drafts—but can never click final Submit or exceed <code>max_order_fee_usd</code>.</p>
       </div>
       <div class="card">
         <h3>ASP.NET Session Serialization</h3>
@@ -54,6 +62,6 @@
 roshi-one-legal-cli policy set-cap --max-fee 250
 roshi-one-legal-cli policy lock</code></pre>
   </main>
-  <footer>Roshi's One Legal MCP · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="index.html">Back to Overview</a></footer>
+  <footer>Roshi's One Legal MCP v0.1.1 · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="index.html">Back to Overview</a></footer>
 </body>
 </html>
