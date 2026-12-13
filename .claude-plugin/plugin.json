@@ -1,6 +1,6 @@
 {
   "name": "roshi-one-legal-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Roshi's One Legal MCP — Court eFiling, Physical Filing, eService, Courtesy Copy Delivery, Service of Process, Sheriff Delivery, Clerk Rejection Monitoring, and SHA-256 Conformed-Copy Vault.",
   "author": {
     "name": "RIAEvangelist (Roshi)",

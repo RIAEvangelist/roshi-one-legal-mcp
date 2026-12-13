@@ -3,7 +3,7 @@
   "name": "io.github.RIAEvangelist/roshi-one-legal-mcp",
   "title": "Roshi's One Legal MCP",
   "description": "Local One Legal court eFiling, eService, clerk rejection monitor & SHA-256 conformed vault MCP.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://riaevangelist.github.io/roshi-one-legal-mcp/",
   "repository": {
     "url": "https://github.com/RIAEvangelist/roshi-one-legal-mcp",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "roshi-one-legal-mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "transport": {
         "type": "stdio"
       }
