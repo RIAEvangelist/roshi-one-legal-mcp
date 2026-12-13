@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roshi-one-legal-mcp"
-version = "0.1.1"
+version = "0.1.2"
 description = "Roshi's One Legal MCP — Court Filing (eFiling & Physical), eService, Service of Process, Courtesy Copy Delivery, Sheriff Delivery, Clerk Rejection Monitoring, and SHA-256 Conformed-Copy Vault MCP server, CLI, and localhost dashboard for Hermes, Antigravity, Claude Code, Codex, and open-source AI agents."
 readme = "README.md"
 license = "MIT"
