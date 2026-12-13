@@ -429,6 +429,7 @@ class AccountStore:
                 import httpx
                 from .twin_bridge_client import (
                     TwinBridgeClient,
+                    TwinBridgeInstalledButUnavailableError,
                     TwinBridgeUnavailableError,
                     build_httpx_cookies,
                     ensure_twin_bridge_session,
@@ -451,7 +452,8 @@ class AccountStore:
                     profile_directory=profile_directory or saved_prof_dir or None,
                     account_hint=acct_hint,
                     mcp_id="roshi-one-legal-mcp",
-                    wake_if_closed=not headless,
+                    wake_if_closed=True,
+                    raise_if_installed=True,
                 )
                 if tb_sess is not None:
                     tb_client = TwinBridgeClient(
@@ -552,6 +554,8 @@ class AccountStore:
                             tb_page.clear_indicator()
                             if opened_new:
                                 tb_page.close()
+            except TwinBridgeInstalledButUnavailableError:
+                raise
             except TwinBridgeUnavailableError:
                 pass
             except Exception:
