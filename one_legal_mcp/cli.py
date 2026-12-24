@@ -17,7 +17,7 @@ from .desktop_app import install_local_desktop_app, open_dashboard_window
 from .hosting import default_state_dir as hosting_state_dir, handle_hosting_action
 from .policy import PolicyStore
 from .vault import DocketVault
-from .watcher import WatchRuleStore, sync_and_evaluate_watches
+from .watcher import WatchRuleStore, delta_probe_orders, sync_and_evaluate_watches
 
 
 def _print_json(data: Any) -> None:
@@ -67,6 +67,24 @@ def build_parser() -> argparse.ArgumentParser:
     sy.add_argument("--no-download-docs", action="store_false", dest="download_docs")
     sy.add_argument("--download-invoices", action="store_true")
     sy.add_argument("--limit", type=int, default=100)
+
+    wt = sub.add_parser("watch", help="Watch rules & cheap read-only delta probe (Emissary-compatible JSON)")
+    wt_sub = wt.add_subparsers(dest="watch_action", required=True)
+    wt_sub.add_parser("list", help="List configured watch rules")
+    wt_prb = wt_sub.add_parser("probe", help="Run cheap SHA-256 delta probe over One Legal order summaries")
+    wt_prb.add_argument("--account", default="")
+    wt_prb.add_argument("--case", dest="case_number", default="")
+    wt_prb.add_argument("--limit", type=int, default=100)
+    wt_prb.add_argument("--force-all", action="store_true")
+    wt_prb.add_argument("--fetch-details", action="store_true")
+    wt_prb.add_argument("--snapshot-path", default="")
+    wt_tog = wt_sub.add_parser("toggle", help="Enable or disable a watch rule")
+    wt_tog.add_argument("rule_id")
+    wt_tog_grp = wt_tog.add_mutually_exclusive_group(required=True)
+    wt_tog_grp.add_argument("--enable", action="store_true")
+    wt_tog_grp.add_argument("--disable", action="store_true")
+    wt_del = wt_sub.add_parser("delete", help="Delete a watch rule")
+    wt_del.add_argument("rule_id")
 
     ords = sub.add_parser("orders", help="List synced or live One Legal orders")
     ords.add_argument("--source", choices=["live", "vault"], default="vault")
@@ -312,6 +330,34 @@ def main(argv: list[str] | None = None) -> int:
             )
         _print_json(res)
         return 0
+
+    if args.cmd == "watch":
+        if args.watch_action == "list":
+            _print_json({"rules": [r.to_dict() for r in rule_store.list_rules()]})
+            return 0
+        if args.watch_action == "probe":
+            with OneLegalClient(store=store, alias=args.account or None) as client:
+                _print_json(
+                    delta_probe_orders(
+                        client,
+                        vault,
+                        rule_store,
+                        policy_store,
+                        limit=args.limit,
+                        case_number=args.case_number,
+                        force_all=bool(args.force_all),
+                        fetch_details_for_changed=bool(args.fetch_details),
+                        snapshot_path=args.snapshot_path or None,
+                    )
+                )
+            return 0
+        if args.watch_action == "toggle":
+            rule = rule_store.toggle_rule(args.rule_id, bool(args.enable))
+            _print_json({"status": "rule_updated", "rule": rule.to_dict()})
+            return 0
+        if args.watch_action == "delete":
+            _print_json(rule_store.delete_rule_with_meta(args.rule_id))
+            return 0
 
     if args.cmd == "orders":
         if args.source == "vault":

@@ -14,9 +14,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import secrets
+import time
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,21 @@ from .config import DEFAULT_CONFIG_DIR, URGENT_STATUSES, ensure_private_dir, tig
 from .policy import PolicyStore
 from .roshi_ecosystem import get_local_opener, notify_speech_daemon, publish_agent_board_event
 from .vault import DocketVault
+from .watch_delta import (
+    atomic_write_json,
+    build_order_summary_tuple,
+    build_probe_response,
+    compute_item_delta_hash,
+    default_delta_snapshot_path,
+    diff_delta_snapshots,
+    load_delta_snapshots,
+    maybe_register_emissary_cadence,
+    maybe_star_conversation,
+    normalize_scalar,
+    rollback_failed_snapshot_ids,
+    save_delta_snapshots,
+    should_unstar_for_rule,
+)
 
 
 def _now_iso() -> str:
@@ -59,6 +75,23 @@ class WatchRule:
     notify_speech: bool = False
     webhook_url: str = ""
     created_at: str = field(default_factory=_now_iso)
+    cadence: dict[str, Any] = field(default_factory=dict)
+    auto_star: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, item: dict[str, Any]) -> "WatchRule":
+        data = dict(item)
+        if "autoStar" in data and "auto_star" not in data:
+            data["auto_star"] = data.pop("autoStar")
+        else:
+            data.pop("autoStar", None)
+        known = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in data.items() if k in known}
+        if not isinstance(filtered.get("cadence"), dict):
+            filtered["cadence"] = {}
+        if not isinstance(filtered.get("auto_star"), dict):
+            filtered["auto_star"] = {}
+        return cls(**filtered)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -76,6 +109,8 @@ class WatchRule:
             "notify_speech": self.notify_speech,
             "webhook_url": self.webhook_url,
             "created_at": self.created_at,
+            "cadence": dict(self.cadence) if isinstance(self.cadence, dict) else {},
+            "autoStar": dict(self.auto_star) if isinstance(self.auto_star, dict) else {},
         }
 
     def matches_order(self, order: dict[str, Any], account_alias: str) -> bool:
@@ -94,48 +129,124 @@ class WatchRuleStore:
     def __init__(self, config_dir: Path | None = None) -> None:
         self.config_dir = Path(config_dir or DEFAULT_CONFIG_DIR)
         self.path = self.config_dir / "watch_rules.json"
+        self.last_auto_unstar: dict[str, Any] | None = None
 
     def list_rules(self) -> list[WatchRule]:
         if not self.path.exists():
             return []
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            return [WatchRule(**item) for item in raw.get("rules", [])]
+            rows = raw.get("rules", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            return [WatchRule.from_dict(item) for item in rows if isinstance(item, dict)]
         except Exception:
             return []
 
     def _save_rules(self, rules: list[WatchRule]) -> None:
         ensure_private_dir(self.config_dir)
-        self.path.write_text(
-            json.dumps({"rules": [r.to_dict() for r in rules]}, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_json(self.path, {"rules": [r.to_dict() for r in rules]}, indent=2, ensure_ascii=False, mode=0o600)
         tighten_file_permissions(self.path)
 
     def add_rule(self, **kwargs: Any) -> WatchRule:
         rules = self.list_rules()
         rid = kwargs.pop("rule_id", None) or f"wr_{secrets.token_hex(4)}"
-        rule = WatchRule(rule_id=rid, **kwargs)
+        cadence_spec = kwargs.pop("cadence", False)
+        auto_star_flag = kwargs.pop("auto_star", False)
+        conversation_id = kwargs.pop("conversation_id", None)
+        kwargs.pop("autoStar", None)
+
+        rule_name = str(kwargs.get("name") or "")
+        account = str(kwargs.get("account") or "")
+        case_filter = str(kwargs.get("case_number_filter") or "")
+
+        cadence_meta: dict[str, Any] = {}
+        if isinstance(cadence_spec, dict) and cadence_spec.get("registered") is not None and "requested" in cadence_spec:
+            cadence_meta = dict(cadence_spec)
+        elif cadence_spec:
+            cadence_meta = maybe_register_emissary_cadence(
+                cadence_spec,
+                account=account,
+                case_number=case_filter,
+                rule_name=rule_name,
+            )
+
+        star_meta: dict[str, Any] = {}
+        if isinstance(auto_star_flag, dict):
+            star_meta = dict(auto_star_flag)
+        elif auto_star_flag:
+            s_res = maybe_star_conversation(conversation_id, starred=True)
+            star_meta = {
+                "enabled": True,
+                "conversationId": str(s_res.get("conversation_id") or conversation_id or ""),
+                "status": str(s_res.get("status") or ""),
+                "wasAlreadyStarred": bool(s_res.get("was_already_starred", False)),
+                "autoStarred": bool(s_res.get("changed", False)),
+            }
+
+        rule = WatchRule(rule_id=rid, cadence=cadence_meta, auto_star=star_meta, **kwargs)
         rules.append(rule)
         self._save_rules(rules)
         return rule
 
     def toggle_rule(self, rule_id: str, enabled: bool) -> WatchRule:
         rules = self.list_rules()
+        matched: WatchRule | None = None
+        unstar_cid = ""
+        restar_cid = ""
         for r in rules:
             if r.rule_id == rule_id:
-                r.enabled = enabled
+                r.enabled = bool(enabled)
+                matched = r
+                if not r.enabled:
+                    unstar_cid = should_unstar_for_rule(rules, r)
+                else:
+                    meta = r.auto_star if isinstance(r.auto_star, dict) else {}
+                    if meta.get("enabled") and meta.get("conversationId"):
+                        restar_cid = str(meta["conversationId"])
                 self._save_rules(rules)
-                return r
-        raise KeyError(f"Watch rule not found: {rule_id}")
+                break
+        if matched is None:
+            raise KeyError(f"Watch rule not found: {rule_id}")
+        if unstar_cid:
+            u_res = maybe_star_conversation(unstar_cid, starred=False)
+            self.last_auto_unstar = u_res
+            if u_res.get("status") == "unstarred":
+                matched.auto_star["status"] = "unstarred"
+                matched.auto_star["autoStarred"] = False
+            else:
+                matched.auto_star["lastUnstarStatus"] = str(u_res.get("status") or "")
+            self._save_rules(rules)
+        elif restar_cid:
+            s_res = maybe_star_conversation(restar_cid, starred=True)
+            if s_res.get("status") == "starred":
+                matched.auto_star["status"] = "starred"
+                matched.auto_star["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
+                matched.auto_star["autoStarred"] = bool(s_res.get("changed", False))
+                self._save_rules(rules)
+        return matched
+
+    def delete_rule_with_meta(self, rule_id: str) -> dict[str, Any]:
+        rules = self.list_rules()
+        kept: list[WatchRule] = []
+        removed: WatchRule | None = None
+        for r in rules:
+            if removed is None and r.rule_id == rule_id:
+                removed = r
+            else:
+                kept.append(r)
+        if removed is None:
+            self.last_auto_unstar = None
+            return {"deleted": False, "rule_id": rule_id}
+        unstar_cid = should_unstar_for_rule(kept, removed)
+        self._save_rules(kept)
+        unstar_res = maybe_star_conversation(unstar_cid, starred=False) if unstar_cid else None
+        self.last_auto_unstar = unstar_res
+        out: dict[str, Any] = {"deleted": True, "rule_id": rule_id, "rule": removed.to_dict()}
+        if unstar_res is not None:
+            out["auto_unstar"] = unstar_res
+        return out
 
     def delete_rule(self, rule_id: str) -> bool:
-        rules = self.list_rules()
-        kept = [r for r in rules if r.rule_id != rule_id]
-        if len(kept) == len(rules):
-            return False
-        self._save_rules(kept)
-        return True
+        return bool(self.delete_rule_with_meta(rule_id)["deleted"])
 
 
 def _post_webhook(url: str, payload: dict[str, Any]) -> bool:
@@ -156,6 +267,147 @@ def _post_webhook(url: str, payload: dict[str, Any]) -> bool:
             return 200 <= resp.status < 300
     except Exception:
         return False
+
+
+def delta_probe_orders(
+    client: OneLegalClient,
+    vault: DocketVault,
+    rule_store: WatchRuleStore,
+    policy_store: PolicyStore,
+    *,
+    limit: int = 100,
+    case_number: str = "",
+    force_all: bool = False,
+    fetch_details_for_changed: bool = False,
+    snapshot_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Run a strictly read-only, cheap SHA-256 delta probe over One Legal order summaries.
+
+    Issues one lightweight `search_orders` call, hashes each order's summary tuple, skips
+    expensive `get_order_details` and document downloads for unchanged orders, and returns
+    an Emissary-compatible probe payload (`unseen_incoming`, `unseen_ids`, `any_changed`,
+    `new_activity`, `checked_items`, `skipped_items`, `changed_items`, `errors`).
+    """
+    t0 = time.monotonic()
+    policy = policy_store.load()
+    alias = client.profile.alias
+    policy.assert_allowed(account=alias)
+
+    snap_path = Path(snapshot_path) if snapshot_path else default_delta_snapshot_path(rule_store.config_dir, alias)
+    prev_snaps = load_delta_snapshots(snap_path)
+    errors: list[str] = []
+
+    try:
+        search = client.search_orders(search_text=case_number, results_limit=limit)
+        orders = list(search.get("orders") or [])
+    except Exception as exc:
+        return build_probe_response(
+            account=alias,
+            elapsed_seconds=time.monotonic() - t0,
+            checked_ids=[],
+            skipped_ids=[],
+            changed_ids=[],
+            unseen_incoming=[],
+            unseen_ids=[],
+            full_sweep=force_all,
+            snapshot_path=snap_path,
+            errors=[f"search_orders: {exc}"],
+        )
+
+    case_filter = case_number.strip().lower()
+    allowed_orders: list[dict[str, Any]] = []
+    for order in orders:
+        oid = str(order.get("order_id") or "")
+        cnum = str(order.get("case_number") or "")
+        matter_code = str(order.get("matter_billing_code") or "")
+        if not oid:
+            continue
+        if case_filter and case_filter not in cnum.lower():
+            continue
+        if policy.is_ignored(account=alias, case_number=cnum, matter_number=matter_code, order_id=oid):
+            continue
+        allowed_orders.append(order)
+
+    changed_items, skipped_items, next_snaps, meta = diff_delta_snapshots(
+        prev_snaps,
+        allowed_orders,
+        key_fn=lambda o: str(o.get("order_id") or ""),
+        hash_fn=lambda o: compute_item_delta_hash(build_order_summary_tuple(o)),
+        status_fn=lambda o: normalize_scalar(o.get("status")),
+        updated_at_fn=lambda o: normalize_scalar(
+            o.get("last_updated_at") or o.get("outcome_date") or o.get("created_at")
+        ),
+        force_all=force_all,
+    )
+
+    unseen_incoming: list[dict[str, Any]] = []
+    unseen_ids: list[str] = []
+    failed_detail_ids: list[str] = []
+
+    for item in changed_items:
+        oid = str(item["_delta_id"])
+        cnum = str(item.get("case_number") or "")
+        status_now = str(item.get("status") or "")
+        prev_status = str(item.get("_previous_status") or "")
+        reason = str(item.get("_delta_reason") or "changed")
+        updated_at = normalize_scalar(
+            item.get("last_updated_at") or item.get("outcome_date") or item.get("created_at")
+        )
+        clerk_msg = ""
+
+        if fetch_details_for_changed:
+            try:
+                pid = str(item.get("product_id") or "")
+                det = client.get_order_details(oid, product_id=pid)
+                status_now = str(det.get("status") or status_now)
+                clerk_msg = str(det.get("message_from_court_clerk") or "")
+                merged = {**item, **{k: v for k, v in det.items() if v not in ("", None)}}
+                merged.pop("_delta_id", None)
+                merged.pop("_delta_hash", None)
+                merged.pop("_delta_reason", None)
+                merged.pop("_previous_status", None)
+                vault.upsert_order(merged, account_alias=alias)
+            except Exception as exc:
+                errors.append(f"details[{oid}]: {exc}")
+                failed_detail_ids.append(oid)
+
+        summary = (
+            f"One Legal Order #{oid} ({item.get('product_type') or 'Order'}, "
+            f"Case {cnum or 'N/A'}): {prev_status or 'new'} -> {status_now or 'Unknown'}"
+        )
+        if clerk_msg:
+            summary += f". Clerk note: {clerk_msg[:180]}"
+        summary = policy.redact_text(summary)
+
+        unseen_ids.append(oid)
+        unseen_incoming.append(
+            {
+                "item_id": oid,
+                "case_number": policy.redact_text(cnum),
+                "status": status_now,
+                "previous_status": prev_status,
+                "delta_reason": reason,
+                "updated_at": updated_at,
+                "summary": summary[:280],
+            }
+        )
+
+    if failed_detail_ids:
+        next_snaps = rollback_failed_snapshot_ids(prev_snaps, next_snaps, failed_detail_ids)
+    save_delta_snapshots(snap_path, next_snaps, account=alias)
+
+    return build_probe_response(
+        account=alias,
+        elapsed_seconds=time.monotonic() - t0,
+        checked_ids=meta["checked_ids"],
+        skipped_ids=meta["skipped_ids"],
+        changed_ids=meta["changed_ids"],
+        unseen_incoming=unseen_incoming,
+        unseen_ids=unseen_ids,
+        full_sweep=force_all,
+        snapshot_path=snap_path,
+        errors=errors,
+    )
 
 
 def sync_and_evaluate_watches(

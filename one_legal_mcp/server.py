@@ -28,7 +28,7 @@ from .hosting import default_state_dir as hosting_state_dir, handle_hosting_acti
 from .policy import PolicyStore
 from .roshi_ecosystem import ecosystem_status, register_async
 from .vault import DocketVault
-from .watcher import WatchRuleStore, sync_and_evaluate_watches
+from .watcher import WatchRuleStore, delta_probe_orders, sync_and_evaluate_watches
 from .wizard import OneLegalOrderWizard
 
 mcp = _MCPServer(
@@ -1171,8 +1171,14 @@ def manage_watch_rules(
     notify_speech: bool = False,
     webhook_url: str = "",
     enabled: bool = True,
+    cadence: bool | dict[str, Any] = False,
+    auto_star: bool = False,
+    conversation_id: str = "",
+    force_all: bool = False,
+    fetch_details_for_changed: bool = False,
+    limit: int = 100,
 ) -> dict[str, Any]:
-    """Manage One Legal docket monitoring rules (`list`, `add`, `toggle`, `delete`, `events`, `run_once`)."""
+    """Manage One Legal docket monitoring rules (`list`, `add`, `toggle`, `delete`, `events`, `run_once`, `delta_probe`)."""
     store, vault, policy_store, rule_store, _ = _stores()
     act = action.strip().lower()
     if act == "list":
@@ -1196,14 +1202,35 @@ def manage_watch_rules(
             notify_speech=notify_speech,
             webhook_url=webhook_url,
             enabled=enabled,
+            cadence=cadence,
+            auto_star=auto_star,
+            conversation_id=conversation_id or None,
         )
         return {"status": "rule_added", "rule": rule.to_dict()}
     if act == "toggle":
         rule = rule_store.toggle_rule(rule_id, enabled)
-        return {"status": "rule_updated", "rule": rule.to_dict()}
+        out: dict[str, Any] = {"status": "rule_updated", "rule": rule.to_dict()}
+        if not enabled and rule_store.last_auto_unstar is not None:
+            out["auto_unstar"] = rule_store.last_auto_unstar
+        return out
     if act == "delete":
-        deleted = rule_store.delete_rule(rule_id)
-        return {"status": "deleted" if deleted else "not_found", "rule_id": rule_id}
+        res = rule_store.delete_rule_with_meta(rule_id)
+        out = {"status": "deleted" if res["deleted"] else "not_found", "rule_id": rule_id}
+        if "auto_unstar" in res:
+            out["auto_unstar"] = res["auto_unstar"]
+        return out
+    if act == "delta_probe":
+        with OneLegalClient(store=store, alias=account or None) as client:
+            return delta_probe_orders(
+                client,
+                vault,
+                rule_store,
+                policy_store,
+                limit=limit,
+                case_number=case_number_filter,
+                force_all=force_all,
+                fetch_details_for_changed=fetch_details_for_changed,
+            )
     if act == "run_once":
         with OneLegalClient(store=store, alias=account or None) as client:
             return sync_and_evaluate_watches(
@@ -1214,7 +1241,9 @@ def manage_watch_rules(
                 fetch_details_for_changed=True,
                 download_conformed_docs=True,
             )
-    raise ValueError(f"Unknown watch action {action!r}. Use list, add, toggle, delete, events, or run_once.")
+    raise ValueError(
+        f"Unknown watch action {action!r}. Use list, add, toggle, delete, events, run_once, or delta_probe."
+    )
 
 
 @mcp.tool()
