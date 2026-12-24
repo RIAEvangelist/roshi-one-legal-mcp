@@ -216,11 +216,15 @@ class WatchRuleStore:
                 matched.auto_star["lastUnstarStatus"] = str(u_res.get("status") or "")
             self._save_rules(rules)
         elif restar_cid:
+            prior_status = str(
+                (matched.auto_star if isinstance(matched.auto_star, dict) else {}).get("status") or ""
+            )
             s_res = maybe_star_conversation(restar_cid, starred=True)
             if s_res.get("status") == "starred":
                 matched.auto_star["status"] = "starred"
-                matched.auto_star["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
-                matched.auto_star["autoStarred"] = bool(s_res.get("changed", False))
+                if prior_status != "starred" or s_res.get("changed"):
+                    matched.auto_star["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
+                    matched.auto_star["autoStarred"] = bool(s_res.get("changed", False))
                 self._save_rules(rules)
         return matched
 
