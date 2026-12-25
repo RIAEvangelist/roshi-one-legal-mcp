@@ -711,27 +711,55 @@ def render_lan_signin_gate_html(service_name: str, *, canonical_hostname: str = 
     background: linear-gradient(135deg, #d4a853, #e6c278); color: #08101c;
     font-weight: 700; font-size: 14px;
   }}
+  button:focus-visible, input:focus-visible, a:focus-visible, [tabindex]:focus-visible {{
+    outline: 2px solid #38bdf8; outline-offset: 2px;
+  }}
+  .sr-only {{
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }}
+  .skip-link {{
+    position: absolute; top: -64px; inset-inline-start: 16px; z-index: 100;
+    padding: 8px 14px; background: #d4a853; color: #08101c; border-radius: 8px;
+    font-weight: 700; text-decoration: none;
+  }}
+  .skip-link:focus, .skip-link:focus-visible {{ top: 14px; }}
   .err {{ margin-top: 12px; font-size: 13px; color: #f87171; min-height: 18px; }}
   .note {{ margin-top: 14px; font-size: 12px; color: #7e90a8; }}
 </style>
 </head>
 <body>
-  <div class="card">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <main id="main-content" tabindex="-1" class="card">
     <div class="pill">INTRANET (LAN) ACCESS</div>
     <h1>{safe_name}</h1>
-    <p id="status-msg">Enter the local Intranet access token shown on the host computer (or scan the QR code from the host dashboard).</p>
+    <p id="status-msg" aria-live="polite">Enter the local Intranet access token shown on the host computer (or scan the QR code from the host dashboard).</p>
     <form id="pair-form">
+      <label class="sr-only" for="tok-input">Intranet access token</label>
       <input id="tok-input" type="password" autocomplete="off" placeholder="rsh_..." required />
       <button type="submit" id="submit-btn">Sign In on This Device</button>
     </form>
-    <div class="err" id="err-box"></div>
+    <div class="err" id="err-box" role="alert" aria-live="assertive"></div>
     <div class="note">Sets a secure HttpOnly session cookie on this device — no token stays in the URL bar.{f" ({safe_host})" if safe_host else ""}</div>
     <div class="note" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
       Want trusted HTTPS padlock &amp; Installable App (PWA)? <a id="trust-link" href="/trust" style="color:#d4a853;font-weight:600;">Install Local CA Certificate</a>
     </div>
-  </div>
+  </main>
   <script>
     (function() {{
+      function syncPairingDocumentLocale() {{
+        try {{
+          var prefs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
+          var raw = String(prefs[0] || "en").trim().replace(/_/g, "-");
+          var base = raw.toLowerCase().split("-")[0] || "en";
+          if (typeof Intl !== "undefined" && typeof Intl.Locale === "function") {{
+            try {{ base = String((new Intl.Locale(raw)).language || base).toLowerCase(); }} catch (_) {{}}
+          }}
+          document.documentElement.lang = base;
+          document.documentElement.dir = base === "ar" ? "rtl" : "ltr";
+        }} catch (_) {{}}
+      }}
+      syncPairingDocumentLocale();
       async function exchange(token) {{
         var err = document.getElementById("err-box");
         var msg = document.getElementById("status-msg");

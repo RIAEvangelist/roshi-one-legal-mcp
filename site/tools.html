@@ -8,28 +8,32 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="site-brand" href="index.html">
         <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
         <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
       </a>
-      <nav class="site-nav">
-        <a href="index.html">Overview</a>
-        <a href="filing.html">Filing &amp; Service</a>
-        <a href="monitoring.html">Clerk Monitoring</a>
-        <a href="tools.html" aria-current="page">MCP Tools</a>
-        <a href="cli.html">CLI &amp; Hosts</a>
-        <a href="security.html">Vault &amp; Safety</a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html" data-i18n="nav_overview">Overview</a>
+        <a href="filing.html" data-i18n="nav_filing">Filing &amp; Service</a>
+        <a href="monitoring.html" data-i18n="nav_monitoring">Clerk Monitoring</a>
+        <a href="tools.html" aria-current="page" data-i18n="nav_tools">MCP Tools</a>
+        <a href="cli.html" data-i18n="nav_cli">CLI &amp; Hosts</a>
+        <a href="security.html" data-i18n="nav_security">Vault &amp; Safety</a>
         <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <span class="eyebrow">FastMCP Tool Catalog · v0.1.2</span>
     <h1>MCP Tools Reference (35 Tools)</h1>
-    <input class="filter-input" id="q" placeholder="Filter tools by name or capability..." oninput="filterRows()" />
+    <label class="sr-only" for="q">Filter MCP tools</label>
+    <input class="filter-input" id="q" type="search" placeholder="Filter tools by name or capability..." oninput="filterRows()" />
+    <div id="filter-status" class="sr-only" aria-live="polite"></div>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="MCP Tools Reference">
     <table>
       <thead><tr><th>Tool</th><th>Category</th><th>Description</th></tr></thead>
       <tbody id="tb">
@@ -70,15 +74,22 @@
         <tr><td><code>open_account_setup</code></td><td>Accounts</td><td>Open the private Account Setup UI to sign in or store encrypted One Legal credentials locally.</td></tr>
       </tbody>
     </table>
+    </div>
   </main>
   <script>
     function filterRows() {
       const q = document.getElementById('q').value.toLowerCase();
+      let visible = 0;
       document.querySelectorAll('#tb tr').forEach(tr => {
-        tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+        const show = tr.textContent.toLowerCase().includes(q);
+        tr.style.display = show ? '' : 'none';
+        if (show) visible += 1;
       });
+      const st = document.getElementById('filter-status');
+      if (st) st.textContent = visible + ' matching tools';
     }
   </script>
   <footer>Roshi's One Legal MCP v0.1.2 · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="cli.html">Next: CLI, Hermes &amp; All AI Hosts →</a></footer>
+  <script src="app.js"></script>
 </body>
 </html>

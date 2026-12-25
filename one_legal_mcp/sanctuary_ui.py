@@ -124,6 +124,15 @@ def render_sanctuary_html(
     body.modal-locked .studio-shell { filter: blur(6px); pointer-events: none; user-select: none; }
 
     a { color: var(--cyan); }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--cyan); outline-offset: 2px;
+    }
+    .skip-link {
+      position: absolute; top: -64px; inset-inline-start: 16px; z-index: 120;
+      padding: 8px 14px; background: var(--gold); color: #08101c; border-radius: 8px;
+      font-weight: 700; text-decoration: none;
+    }
+    .skip-link:focus, .skip-link:focus-visible { top: 12px; }
     code { font-family: var(--mono); font-size: 0.86em; }
     .hidden { display: none !important; }
     .muted { color: var(--muted); }
@@ -1174,8 +1183,8 @@ def render_sanctuary_html(
     /* Responsive fallback on narrow screens */
     @media (max-width: 959px) {
       body { overflow: auto; }
-      .studio-shell { height: auto; min-height: 100dvh; grid-template-columns: 1fr; }
-      aside.icon-dock { flex-direction: row; height: auto; border-right: none; border-bottom: 1px solid var(--border); justify-content: flex-start; padding: 0.3rem 0.5rem; }
+      .studio-shell { height: auto; min-height: 100dvh; grid-template-columns: 1fr; max-width: 100%; }
+      aside.icon-dock { flex-direction: row; height: auto; border-right: none; border-bottom: 1px solid var(--border); justify-content: flex-start; padding: 0.3rem 0.5rem; overflow-x: auto; max-width: 100%; }
       .dock-nav { flex-direction: row; width: auto; }
       .dock-spacer, .dock-sep { display: none; }
       .studio-main { height: auto; grid-template-rows: auto 1fr; }
@@ -1189,6 +1198,7 @@ def render_sanctuary_html(
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#centerStage">Skip to main content</a>
   <!-- Blocking Account Access Setup Modal (preserves exact test/setup contract) -->
   <div id="setupModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
     <div class="modal-card">
@@ -1407,7 +1417,7 @@ def render_sanctuary_html(
             <div id="resizerLeft" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="Resize envelopes rail" tabindex="0" data-target="left" title="Drag to resize · Double-click to reset · Arrow keys"></div>
 
             <!-- CENTER PRIMARY STAGE -->
-            <main class="center-stage" id="centerStage">
+            <main class="center-stage" id="centerStage" tabindex="-1">
               <div id="convLoader" class="mokugyo-loader hidden">
                 <div class="mokugyo-stage">
                   <div class="mokugyo-ripple"></div><div class="mokugyo-ripple r2"></div>
@@ -4295,6 +4305,20 @@ curl __CANONICAL_URL__/api/v1/summary</pre>
       } catch (_) {}
     }
 
+    function syncSanctuaryDocumentLocale() {
+      try {
+        const prefs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || 'en'];
+        const raw = String(prefs[0] || 'en').trim().replace(/_/g, '-');
+        let base = raw.toLowerCase().split('-')[0] || 'en';
+        if (typeof Intl !== 'undefined' && typeof Intl.Locale === 'function') {
+          try { base = String((new Intl.Locale(raw)).language || base).toLowerCase(); } catch (_) {}
+        }
+        document.documentElement.lang = base;
+        document.documentElement.dir = base === 'ar' ? 'rtl' : 'ltr';
+      } catch (_) {}
+    }
+
+    syncSanctuaryDocumentLocale();
     window.addEventListener('resize', applyLayout);
     initResizers();
     applyLayout();

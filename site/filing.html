@@ -8,25 +8,26 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="site-brand" href="index.html">
         <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
         <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
       </a>
-      <nav class="site-nav">
-        <a href="index.html">Overview</a>
-        <a href="filing.html" aria-current="page">Filing &amp; Service</a>
-        <a href="monitoring.html">Clerk Monitoring</a>
-        <a href="tools.html">MCP Tools</a>
-        <a href="cli.html">CLI &amp; Hosts</a>
-        <a href="security.html">Vault &amp; Safety</a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html" data-i18n="nav_overview">Overview</a>
+        <a href="filing.html" aria-current="page" data-i18n="nav_filing">Filing &amp; Service</a>
+        <a href="monitoring.html" data-i18n="nav_monitoring">Clerk Monitoring</a>
+        <a href="tools.html" data-i18n="nav_tools">MCP Tools</a>
+        <a href="cli.html" data-i18n="nav_cli">CLI &amp; Hosts</a>
+        <a href="security.html" data-i18n="nav_security">Vault &amp; Safety</a>
         <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <span class="eyebrow">Litigation Order Pipelines</span>
     <h1>Court Filing, eService, Courtesy Copies &amp; Service of Process</h1>
     <p class="lead">Every order pipeline is strictly serialized per account (eliminating One Legal's concurrent ASP.NET Session collision bug) and defaults to <code>mode="dry_run"</code> or <code>mode="save_draft"</code> so no court fee is ever charged without explicit confirmation.</p>
@@ -67,5 +68,6 @@
     </div>
   </main>
   <footer>Roshi's One Legal MCP v0.1.2 · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="monitoring.html">Next: Clerk Monitoring &amp; Conformed Vault →</a></footer>
+  <script src="app.js"></script>
 </body>
 </html>

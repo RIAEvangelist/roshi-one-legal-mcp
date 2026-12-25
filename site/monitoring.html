@@ -8,30 +8,32 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="site-brand" href="index.html">
         <img src="assets/logo.png" alt="Roshi's One Legal MCP" />
         <div><strong>Roshi's One Legal MCP</strong><small>Court Clerk · Filing &amp; Serving Papers</small></div>
       </a>
-      <nav class="site-nav">
-        <a href="index.html">Overview</a>
-        <a href="filing.html">Filing &amp; Service</a>
-        <a href="monitoring.html" aria-current="page">Clerk Monitoring</a>
-        <a href="tools.html">MCP Tools</a>
-        <a href="cli.html">CLI &amp; Hosts</a>
-        <a href="security.html">Vault &amp; Safety</a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html" data-i18n="nav_overview">Overview</a>
+        <a href="filing.html" data-i18n="nav_filing">Filing &amp; Service</a>
+        <a href="monitoring.html" aria-current="page" data-i18n="nav_monitoring">Clerk Monitoring</a>
+        <a href="tools.html" data-i18n="nav_tools">MCP Tools</a>
+        <a href="cli.html" data-i18n="nav_cli">CLI &amp; Hosts</a>
+        <a href="security.html" data-i18n="nav_security">Vault &amp; Safety</a>
         <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <span class="eyebrow">Docket Telemetry &amp; Chain of Custody</span>
     <h1>Court Clerk Monitoring &amp; SHA-256 Conformed-Copy Vault</h1>
     <p class="lead">One Legal has no webhooks or WebSockets. Roshi's One Legal MCP runs fast incremental JSON syncs, diffs every order against your local SQLite FTS5 vault, preserves every status transition, and auto-downloads conformed copies the moment the clerk endorses your filing.</p>
 
     <h2>What Gets Monitored Automatically</h2>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="What Gets Monitored Automatically">
     <table>
       <thead><tr><th>Event</th><th>Trigger</th><th>Default Action</th></tr></thead>
       <tbody>
@@ -41,6 +43,7 @@
         <tr><td><strong>eService Opened / Viewed</strong></td><td>Opposing counsel triggers <code>Retrieved</code> or <code>Viewed</code> timestamp</td><td>Log timestamp in <code>eserve_events</code> &amp; notify Agent Board</td></tr>
       </tbody>
     </table>
+    </div>
 
     <h2>Hybrid Sanctuary Studio &amp; OCR Vault</h2>
     <div class="grid">
@@ -68,5 +71,6 @@
                 └── invoices/                   # One Legal invoice PDFs</code></pre>
   </main>
   <footer>Roshi's One Legal MCP v0.1.2 · <a href="https://github.com/RIAEvangelist/roshi-one-legal-mcp" target="_blank" rel="noopener">GitHub Repository</a> · <a href="tools.html">Next: 35 MCP Tools Reference →</a></footer>
+  <script src="app.js"></script>
 </body>
 </html>

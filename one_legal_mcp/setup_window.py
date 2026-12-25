@@ -381,6 +381,15 @@ def render_standalone_setup_html(
       background: #07101e; color: var(--text); font-size: 13.5px; outline: none;
     }}
     input.field:focus {{ border-color: var(--cyan); }}
+    a:focus-visible, button:focus-visible, input:focus-visible, [tabindex]:focus-visible {{
+      outline: 2px solid var(--cyan); outline-offset: 2px;
+    }}
+    .skip-link {{
+      position: absolute; top: -64px; inset-inline-start: 16px; z-index: 100;
+      padding: 8px 14px; background: var(--gold); color: #08101c; border-radius: 8px;
+      font-weight: 700; text-decoration: none;
+    }}
+    .skip-link:focus, .skip-link:focus-visible {{ top: 12px; }}
     .chk {{ display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; }}
     .chk input {{ margin-top: 2px; }}
     .actions {{ display: flex; gap: 10px; align-items: center; margin-top: 2px; }}
@@ -412,6 +421,7 @@ def render_standalone_setup_html(
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <div class="head">
     {logo_tag}
     <div>
@@ -420,7 +430,7 @@ def render_standalone_setup_html(
       <p class="sub">{subtitle}</p>
     </div>
   </div>
-  <main>
+  <main id="main-content" tabindex="-1">
     {err_block}
     <div class="facts">
       <div class="fact-row">
@@ -476,13 +486,25 @@ def render_standalone_setup_html(
       </div>
       <span id="loaderTxt" style="font-size:12.8px;color:var(--muted);">Encrypting locally and signing in to idp.onelegal.com...</span>
     </div>
-    <div id="status"></div>
+    <div id="status" role="status" aria-live="polite"></div>
   </main>
   <footer>
     <a href="/" target="_blank" rel="noopener">Open Full Court-Clerk Dashboard</a>
     <span>Roshi's One Legal MCP v{__version__} · {esc(CANONICAL_HOSTNAME)}</span>
   </footer>
   <script>
+    (function syncSetupDocumentLocale() {{
+      try {{
+        const prefs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || 'en'];
+        const raw = String(prefs[0] || 'en').trim().replace(/_/g, '-');
+        let base = raw.toLowerCase().split('-')[0] || 'en';
+        if (typeof Intl !== 'undefined' && typeof Intl.Locale === 'function') {{
+          try {{ base = String((new Intl.Locale(raw)).language || base).toLowerCase(); }} catch (_) {{}}
+        }}
+        document.documentElement.lang = base;
+        document.documentElement.dir = base === 'ar' ? 'rtl' : 'ltr';
+      }} catch (_) {{}}
+    }})();
     window.focus();
     async function saveCredentials(ev) {{
       ev.preventDefault();
